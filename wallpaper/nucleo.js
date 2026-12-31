@@ -463,6 +463,23 @@ function botaoAngulo(d, alterar) {
     return b;
 }
 
+/* A porcentagem também é um botão: clicar deixa digitar o tamanho. */
+function botaoTamanho(d, alterar) {
+    const antes = d.s, atual = String(Math.round(antes * 100)), [min, max] = TIPOS[d.tipo].escala;
+    const b = criar('button', 'porcentagem', atual);
+    b.title = 'Digitar o tamanho';
+    b.addEventListener('click', () => escrever(b, { texto: atual, limite: 6, aoFim(novo, como) {
+        const n = parseFloat(novo.replace(',', '.'));
+        b.textContent = atual;
+        // Se o tamanho mudou de outro jeito enquanto se digitava, vale o mais novo.
+        if (como === 'esc' || novo === atual || dadosDe(d.id)?.s !== antes) return;
+        if (!Number.isFinite(n)) return avisar('Digite só o número, por exemplo 85');
+        if (n < min * 100 || n > max * 100) avisar(`O tamanho vai de ${Math.round(min * 100)}% a ${Math.round(max * 100)}%`);
+        alterar(x => { x.s = limitar(n / 100, min, max); });
+    } }));
+    return b;
+}
+
 const centroDe = (el, d) => ({ x: d.x + el.offsetWidth / 2, y: d.y + el.offsetHeight / 2 });
 
 /* A alça acompanha um canto do componente, girando junto. */
@@ -528,7 +545,7 @@ function pintarSelecao() {
     el.classList.add('selecionado');
     ferramentas.replaceChildren(
         ...(def.cheio ? [] : [
-            botao('menos', '', tamanho(-1)), criar('output', '', `${Math.round(d.s * 100)}%`), botao('mais', '', tamanho(1)),
+            botao('menos', '', tamanho(-1)), botaoTamanho(d, alterar), botao('mais', '', tamanho(1)),
             botao('girar_volta', '', girarPasso(-1)),
             botaoAngulo(d, alterar),
             botao('girar', '', girarPasso(1)),
