@@ -6,38 +6,163 @@
         "order": 0,
         "text": "ui_browse_properties_scheme_color",
         "type": "color",
-        "value": "0.05 0.09 0.106"
+        "value": "0.05098 0.090196 0.10588"
       },
-      "destaque": {
+      "grupo_cores": {
         "order": 1,
-        "text": "Cor de destaque",
-        "type": "color",
-        "value": "1 0.416 0.302"
+        "text": "Cores",
+        "type": "group",
+        "value": ""
       },
-      "sensibilidade": {
+      "cor_fundo": {
         "order": 2,
-        "text": "Sensibilidade do som",
-        "type": "slider",
-        "min": 5,
-        "max": 50,
-        "value": 18
+        "text": "Fundo",
+        "type": "color",
+        "value": "0.05098 0.090196 0.10588"
       },
-      "latitude": {
+      "cor_plano": {
         "order": 3,
-        "text": "Latitude (clima)",
-        "type": "textinput",
-        "value": "-25.4284"
+        "text": "Fundo do lado do visualizador",
+        "type": "color",
+        "value": "0.10588 0.18431 0.21176"
       },
-      "longitude": {
+      "cor_texto": {
         "order": 4,
-        "text": "Longitude (clima)",
+        "text": "Texto e horas",
+        "type": "color",
+        "value": "0.96471 0.98039 0.98039"
+      },
+      "cor_minutos": {
+        "order": 5,
+        "text": "Minutos",
+        "type": "color",
+        "value": "0.56078 0.64706 0.67059"
+      },
+      "cor_secundario": {
+        "order": 6,
+        "text": "Texto secundário",
+        "type": "color",
+        "value": "0.56078 0.64706 0.67059"
+      },
+      "cor_detalhes": {
+        "order": 7,
+        "text": "Ícones do clima, botões e medidores",
+        "type": "color",
+        "value": "0.81176 0.8549 0.86275"
+      },
+      "cor_lua": {
+        "order": 8,
+        "text": "Lua",
+        "type": "color",
+        "value": "0.96471 0.98039 0.98039"
+      },
+      "cor_musica": {
+        "order": 9,
+        "text": "Música: título e botões",
+        "type": "color",
+        "value": "0.96471 0.98039 0.98039"
+      },
+      "cor_artista": {
+        "order": 10,
+        "text": "Música: artista",
+        "type": "color",
+        "value": "0.56078 0.64706 0.67059"
+      },
+      "cor_trilho": {
+        "order": 11,
+        "text": "Trilhos das barras e sombra da lua",
+        "type": "color",
+        "value": "0.21176 0.31765 0.35294"
+      },
+      "cor_blocos": {
+        "order": 12,
+        "text": "Blocos dos atalhos",
+        "type": "color",
+        "value": "0.81176 0.8549 0.86275"
+      },
+      "cor_painel": {
+        "order": 13,
+        "text": "Painéis e menus",
+        "type": "color",
+        "value": "0.078431 0.14118 0.16471"
+      },
+      "cor_destaque": {
+        "order": 14,
+        "text": "Destaque e avisos",
+        "type": "color",
+        "value": "1 0.41569 0.30196"
+      },
+      "grupo_som": {
+        "order": 15,
+        "text": "Visualizador",
+        "type": "group",
+        "value": ""
+      },
+      "som_sensibilidade": {
+        "order": 16,
+        "text": "Sensibilidade do som (%)",
+        "type": "slider",
+        "min": 20,
+        "max": 400,
+        "step": 5,
+        "value": 100
+      },
+      "cor_barras_inicio": {
+        "order": 17,
+        "text": "Barras: início",
+        "type": "color",
+        "value": "0.96471 0.98039 0.98039"
+      },
+      "cor_barras_fim": {
+        "order": 18,
+        "text": "Barras: fim",
+        "type": "color",
+        "value": "0.36471 0.47843 0.51765"
+      },
+      "cor_linhas": {
+        "order": 19,
+        "text": "Linhas",
+        "type": "color",
+        "value": "0.81176 0.8549 0.86275"
+      },
+      "grupo_clima": {
+        "order": 20,
+        "text": "Clima",
+        "type": "group",
+        "value": ""
+      },
+      "cidade": {
+        "order": 21,
+        "text": "Cidade (ex.: Curitiba, Paraná)",
         "type": "textinput",
-        "value": "-49.2733"
+        "value": "Curitiba, Paraná"
+      },
+      "grupo_pc": {
+        "order": 22,
+        "text": "Uso do PC",
+        "type": "group",
+        "value": ""
+      },
+      "medir_intervalo": {
+        "order": 23,
+        "text": "Atualizar a cada (segundos)",
+        "type": "slider",
+        "min": 1,
+        "max": 10,
+        "value": 2
+      },
+      "medir_alerta": {
+        "order": 24,
+        "text": "Destacar a partir de (%)",
+        "type": "slider",
+        "min": 50,
+        "max": 100,
+        "value": 90
       }
     },
     "supportsaudioprocessing": true
   },
   "title": "ProjectWallpaper",
   "type": "web",
-  "version": 1
+  "version": 2
 }

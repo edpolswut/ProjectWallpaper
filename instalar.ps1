@@ -1,5 +1,5 @@
 ﻿<#
-Compila (se preciso) e instala a API e os dois wallpapers.
+Compila (se preciso) e instala a API e o wallpaper.
   .\instalar.ps1              instala
   .\instalar.ps1 -Recompilar  gera o executável de novo antes (requer: pip install pyinstaller)
 #>
@@ -43,14 +43,16 @@ if (-not (Test-Path $arquivoToken)) {
 }
 $token = [IO.File]::ReadAllText($arquivoToken).Trim()
 
-Write-Host 'Copiando os wallpapers...'
-foreach ($tela in @(@('project1', 'project.json'), @('project1-vertical', 'project.vertical.json'))) {
-    $destino = Join-Path $Projetos $tela[0]
-    New-Item -ItemType Directory -Force $destino | Out-Null
-    Copy-Item -Recurse -Force (Join-Path $raiz 'wallpaper\*') $destino -Exclude 'project*.json', 'config.local.js'
-    Copy-Item -Force (Join-Path $raiz "wallpaper\$($tela[1])") (Join-Path $destino 'project.json')
-    [IO.File]::WriteAllText((Join-Path $destino 'config.local.js'), "window.WALLPAPER_TOKEN = '$token';`n", $utf8)
+Write-Host 'Copiando o wallpaper...'
+# "project1" é o nome que o editor do Wallpaper Engine dá a qualquer projeto: só vale se for mesmo este.
+$destino = Join-Path $Projetos 'project1'
+$atual = Join-Path $destino 'project.json'
+if (-not (Test-Path $atual) -or (Get-Content $atual -Raw -Encoding UTF8 | ConvertFrom-Json).title -ne 'ProjectWallpaper') {
+    $destino = Join-Path $Projetos 'ProjectWallpaper'
 }
+New-Item -ItemType Directory -Force $destino | Out-Null
+Copy-Item -Recurse -Force (Join-Path $raiz 'wallpaper\*') $destino -Exclude 'config.local.js'
+[IO.File]::WriteAllText((Join-Path $destino 'config.local.js'), "window.WALLPAPER_TOKEN = '$token';`n", $utf8)
 
 # O Windows atrasa de propósito os programas da pasta Inicializar; uma tarefa no logon não tem essa espera.
 Write-Host 'Configurando a inicialização...'
@@ -84,4 +86,4 @@ for ($i = 0; $i -lt 30; $i++) {
     try { Invoke-RestMethod 'http://127.0.0.1:60001/saude' -TimeoutSec 1 | Out-Null; $ok = $true; break } catch { Start-Sleep -Milliseconds 200 }
 }
 if (-not $ok) { throw "A API não respondeu. Veja $dados\api.log" }
-Write-Host "`nPronto. No Wallpaper Engine, reabra 'ProjectWallpaper' no monitor principal e escolha 'ProjectWallpaper vertical' no secundário." -ForegroundColor Green
+Write-Host "`nPronto. No Wallpaper Engine, escolha 'ProjectWallpaper' em cada monitor." -ForegroundColor Green

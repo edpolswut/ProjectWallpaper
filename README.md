@@ -1,25 +1,48 @@
 # ProjectWallpaper
 
-Dois wallpapers para o Wallpaper Engine, com relógio, clima, lua, música, visualizador de áudio e atalhos que abrem seus programas.
+Wallpaper para o Wallpaper Engine, com relógio, clima, lua, música, visualizador de áudio e atalhos que abrem seus programas.
 
-- **Principal:** 2560×1440
-- **Vertical, com o gato:** 1080×1920
+O mesmo projeto serve a todos os monitores: ele se adapta ao formato de cada um. Nos que ficam em pé, vem com o gato.
 
-## Instalar
+## Como rodar
 
-Precisa de Windows 10 ou 11, Wallpaper Engine e Python 3.10+.
+Precisa de Windows 10 ou 11, Wallpaper Engine (Steam) e Python 3.10+.
+
+1. Baixe o projeto e abra o PowerShell na pasta dele.
+2. Instale:
+
+   ```powershell
+   pip install pyinstaller
+   powershell -ExecutionPolicy Bypass -File .\instalar.ps1
+   ```
+
+3. No Wallpaper Engine, escolha **ProjectWallpaper** em cada monitor.
+
+O instalador compila a API, que abre os atalhos e lê o uso do PC, e a deixa iniciando com o Windows. Os atalhos e layouts ficam em `C:\WallpaperShortcuts`.
+
+**Depois de mudar o código**, rode o instalador de novo e reabra o wallpaper. Se mudou algo em `api/`, use `.\instalar.ps1 -Recompilar`.
+
+**Para ver no navegador**, sem instalar nada e com dados de exemplo:
 
 ```powershell
-pip install pyinstaller
-powershell -ExecutionPolicy Bypass -File .\instalar.ps1
+python -m http.server 8123 --bind 127.0.0.1 --directory wallpaper
 ```
 
-Depois, escolha **ProjectWallpaper** e **ProjectWallpaper vertical** no Wallpaper Engine.
+Abra http://localhost:8123/ProjectWallpaper.html.
+
+**Para testar a API:** `python -m unittest discover api`
 
 ## Usar
 
 - **Atalho:** adiciona programas.
-- **Organizar:** arrasta, redimensiona, gira e oculta os elementos.
+- **Organizar:** move, redimensiona, gira e oculta os componentes da tela. O lápis em cada atalho troca o ícone ou o programa.
+- **Componente** (dentro de Organizar): adiciona imagens, docas de atalhos, medidores do PC (em linha, redondos ou em pé) e o que estiver oculto.
+- **Ajustes:** cores e sensibilidade do som, separadas para cada monitor. Com dois monitores do mesmo formato, escolha um número de layout para cada um.
+- Cidade do clima e alerta dos medidores ficam nas propriedades do wallpaper, no Wallpaper Engine.
+
+## Criar um componente
+
+Copie `wallpaper/componentes/_modelo.js`, ajuste e inclua o nome em `wallpaper/carregar.js`.
 
 ## Licença
 

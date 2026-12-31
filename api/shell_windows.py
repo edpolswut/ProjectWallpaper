@@ -67,6 +67,7 @@ user32.CreateWindowExW.argtypes = [wintypes.DWORD, c_wchar_p, c_wchar_p, wintype
 user32.CreateWindowExW.restype = wintypes.HWND
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 user32.DestroyWindow.argtypes = [wintypes.HWND]
+user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
 comdlg32.GetOpenFileNameW.argtypes = [POINTER(OPENFILENAMEW)]
 
 IID_IMAGE_FACTORY = GUID("bcc18b79-ba16-442f-80c4-8a59c30c463b")
@@ -190,10 +191,38 @@ def criar_atalho(destino, alvo, pasta_trabalho):
         _soltar(link)
 
 
-def escolher_arquivos():
+def destino_do_atalho(caminho):
+    """Caminho gravado no .lnk, ou "" quando ele aponta para um item do shell (Lixeira, apps da loja)."""
+    link, arquivo = c_void_p(), c_void_p()
+    _verificar(ole32.CoCreateInstance(byref(CLSID_SHELL_LINK), None, 1, byref(IID_SHELL_LINK_W), byref(link)),
+               "ler atalho")
+    try:
+        _verificar(_metodo(link, 0, POINTER(GUID), POINTER(c_void_p))(
+            link, byref(IID_PERSIST_FILE), byref(arquivo)), "ler atalho")
+        _verificar(_metodo(arquivo, 5, c_wchar_p, wintypes.DWORD)(arquivo, caminho, 0), "abrir atalho")
+        destino = ctypes.create_unicode_buffer(1024)
+        # 0x4 = SLGP_RAWPATH: o texto original, com variáveis como %ProgramFiles%
+        _verificar(_metodo(link, 3, c_void_p, c_int, c_void_p, wintypes.DWORD)(link, destino, 1024, None, 0x4),
+                   "ler destino")
+        return destino.value
+    finally:
+        _soltar(arquivo)
+        _soltar(link)
+
+
+TECLAS_MIDIA = {"anterior": 0xB1, "alternar": 0xB3, "proxima": 0xB0}
+
+
+def tecla_midia(nome):
+    tecla = TECLAS_MIDIA[nome]
+    user32.keybd_event(tecla, 0, 1, 0)
+    user32.keybd_event(tecla, 0, 1 | 2, 0)
+
+
+def escolher_arquivos(titulo="Escolha o que vai para o wallpaper", varios=True,
+                      filtro="Programas e atalhos\0*.exe;*.lnk;*.url;*.bat;*.cmd\0Todos os arquivos\0*.*\0"):
     """Abre a janela nativa de seleção na frente das outras e devolve os caminhos escolhidos."""
-    filtro = ctypes.create_unicode_buffer(
-        "Programas e atalhos\0*.exe;*.lnk;*.url;*.bat;*.cmd\0Todos os arquivos\0*.*\0")
+    filtro = ctypes.create_unicode_buffer(filtro)
     caminhos = ctypes.create_unicode_buffer(32768)
     # Dono invisível e sempre no topo: sem ele a janela abriria atrás dos programas abertos.
     dono = user32.CreateWindowExW(0x8 | 0x80, "STATIC", "Atalhos do wallpaper", 0x80000000,
@@ -204,9 +233,9 @@ def escolher_arquivos():
         pedido = OPENFILENAMEW(
             lStructSize=ctypes.sizeof(OPENFILENAMEW), hwndOwner=dono,
             lpstrFilter=ctypes.addressof(filtro), lpstrFile=ctypes.addressof(caminhos), nMaxFile=32768,
-            lpstrTitle="Escolha o que vai para o wallpaper",
+            lpstrTitle=titulo,
             # EXPLORER | ALLOWMULTISELECT | FILEMUSTEXIST | NOCHANGEDIR | HIDEREADONLY | NODEREFERENCELINKS
-            Flags=0x80000 | 0x200 | 0x1000 | 0x8 | 0x4 | 0x100000)
+            Flags=0x80000 | (0x200 if varios else 0) | 0x1000 | 0x8 | 0x4 | 0x100000)
         if not comdlg32.GetOpenFileNameW(byref(pedido)):
             return []
     finally:

@@ -1,5 +1,22 @@
-/* Núcleo dos dois wallpapers: cache, API, elementos móveis, docas de atalhos, cadastro e áudio.
-   Cada HTML define window.TELA antes de carregar este arquivo. */
+/* Núcleo do wallpaper: layout, registro de componentes, modo organizar, API, áudio e propriedades.
+   Nada aqui conhece um componente específico, a não ser a barra de botões.
+
+   Cada componente se registra com componente(tipo, definição):
+     nome, icone      como ele aparece no painel "Componente"
+     css, classe      estilo próprio e classes extras do elemento
+     padrao           opções próprias, guardadas no layout junto de x, y, s (tamanho) e r (giro)
+     varios           true se a tela pode ter mais de um
+     cheio            true se ocupa a tela inteira (não se move nem muda de tamanho)
+     escala           [mínimo, máximo] do tamanho
+     montar(el, id)   preenche o elemento e devolve os ganchos que quiser:
+                        atualizar(d)      o layout mudou
+                        quadro(dt, agora) a cada quadro da animação
+                        minuto(agora), cores(), desmontar(), e qualquer evento emitido com emitir(nome)
+     ferramentas(d, alterar)  botões extras quando ele está selecionado
+     adicionar()      substitui o jeito padrão de criar um novo
+     soltarPecas(d, chaves)   liga o arraste de peças internas (elementos com data-peca)
+     cores            { nome: 'Texto' } para cada variável --nome que aparece em Ajustes
+     propriedades(p)  propriedades do Wallpaper Engine */
 'use strict';
 
 const API = window.WALLPAPER_API || 'http://127.0.0.1:60001';
@@ -16,6 +33,7 @@ const TRACOS = {
     desfazer: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3', ocultar: 'M4 4l16 16M9.9 5.2A10 10 0 0 1 21 12a13 13 0 0 1-2.3 3M6.2 6.8A13 13 0 0 0 3 12a10 10 0 0 0 13 5.6',
     atualizar: 'M20 11a8 8 0 0 0-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14.5 3.5L20 15M20 20v-5h-5',
     pasta: 'M3 6h6l2 2.5h10V19H3z', app: 'M4 5h16v14H4zM4 9h16', nota: 'M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
+    anterior: 'M18 6l-9 6 9 6zM6 6v12', proxima: 'M6 6l9 6-9 6zM18 6v12', tocar: 'M8 5l11 7-11 7z', pausar: 'M8 5.5v13M16 5.5v13',
     antes: 'M15 5l-7 7 7 7', depois: 'M9 5l7 7-7 7', estreitar: 'M9 5v14M15 5v14M2 12h4M22 12h-4', alargar: 'M4 5v14M20 5v14M8 12h8M10.5 9.5L8 12l2.5 2.5M13.5 9.5L16 12l-2.5 2.5',
     sol: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6L19 19M19 5l-1.4 1.4M6.4 17.6L5 19',
     nuvem: 'M7 18a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 18 10.5a3.8 3.8 0 0 1-.5 7.5z',
@@ -25,6 +43,15 @@ const TRACOS = {
     neblina: 'M7 13a4 4 0 0 1-.4-8A6 6 0 0 1 18 6.5a3.3 3.3 0 0 1 0 6.5M4 17h16M7 21h10',
     neve: 'M7 15a4.2 4.2 0 0 1-.4-8.4A6 6 0 0 1 18 8a3.6 3.6 0 0 1-.5 7M8 19v.1M12 18v.1M16 19v.1M10 22v.1M14 22v.1',
 };
+TRACOS.girar_volta = 'M5 12a7 7 0 1 0 2.2-5.1M5 3v5h5';
+TRACOS.ajustes = 'M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5v5M8 14.5v5';
+TRACOS.imagem = 'M4 5h16v14H4zM4 16l4.5-4.5 4 4 2.5-2.5 5 5M15.5 9.5v.01';
+TRACOS.trocar = 'M4 8h13l-3.5-3.5M20 16H7l3.5 3.5';
+TRACOS.camadas = 'M12 4l9 5-9 5-9-5zM3.5 14l8.5 5 8.5-5';
+TRACOS.relogio = 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8v4l3 2';
+TRACOS.lua = 'M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z';
+TRACOS.medidor = 'M5 17a8 8 0 1 1 14 0M12 13l3.5-4';
+TRACOS.barras = 'M5 10v4M9 6v12M13 9v6M17 4v16M21 10v4';
 const svg = nome => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${TRACOS[nome]}"/></svg>`;
 
 function criar(tag, classe, conteudo) {
@@ -54,6 +81,9 @@ const local = {
 /* ---------- Palco: tudo é medido na resolução nativa da tela e escalado se ela for outra ---------- */
 
 const palco = $('#palco');
+const corDoCss = {};   // o padrão geral das cores que este formato troca
+for (const nome of Object.keys(TELA.variaveis)) corDoCss[nome.slice(2)] = getComputedStyle(document.documentElement).getPropertyValue(nome).trim();
+for (const [nome, valor] of Object.entries(TELA.variaveis)) document.documentElement.style.setProperty(nome, valor);
 let escala = 1, margemX = 0, margemY = 0;
 
 function ajustarPalco() {
@@ -86,36 +116,92 @@ async function pedir(metodo, rota, corpo) {
 const explicar = e => e instanceof ErroApi ? e.message : 'A API não respondeu. Ela está aberta?';
 const esperar = ms => new Promise(ok => setTimeout(ok, ms));
 
+/* ---------- Registro de componentes ---------- */
+
+const TIPOS = {};
+const vivos = new Map();   // id -> { tipo, el, ganchos }
+const estilos = document.head.appendChild(criar('style'));
+
+function componente(tipo, definicao) {
+    TIPOS[tipo] = { padrao: {}, escala: [.4, 3], ...definicao };
+    if (definicao.css) estilos.append(definicao.css);
+}
+
+/* Um componente com defeito não pode derrubar os outros. */
+function protegido(tipo, acao) {
+    try { return acao(); } catch (e) { console.error(`Componente ${tipo}:`, e); }
+}
+
+function emitir(evento, ...dados) {
+    for (const { tipo, ganchos } of vivos.values()) if (ganchos[evento]) protegido(tipo, () => ganchos[evento](...dados));
+}
+
+const elementoDe = id => vivos.get(id)?.el;
+const dadosDe = id => layout.componentes.find(d => d.id === id);
+const doTipo = tipo => layout.componentes.filter(d => d.tipo === tipo);
+
+function montar(d) {
+    const tipo = TIPOS[d.tipo], el = criar('div', `item ${d.tipo} ${tipo.classe || ''}`);
+    el.dataset.id = d.id;
+    const ganchos = protegido(d.tipo, () => tipo.montar(el, d.id)) || {};
+    if (d.tipo !== 'barra') el.append(criar('b', 'rotulo', tipo.nome));
+    palco.append(el);
+    const vivo = { tipo: d.tipo, el, ganchos };
+    vivos.set(d.id, vivo);
+    if (ganchos.cores) protegido(d.tipo, ganchos.cores);
+    return vivo;
+}
+
+function desmontar(id) {
+    const { tipo, el, ganchos } = vivos.get(id);
+    if (ganchos.desmontar) protegido(tipo, ganchos.desmontar);
+    el.remove();
+    vivos.delete(id);
+}
+
 /* ---------- Layout ---------- */
 
-const CHAVE_LAYOUT = `wallpaper.${TELA.id}.layout`;
+const chaveLayout = () => `wallpaper.${TELA.id}.layout`;
 const CHAVE_ATALHOS = 'wallpaper.atalhos';
 const clonar = v => JSON.parse(JSON.stringify(v));
 
 let cache = local.ler(CHAVE_ATALHOS) || { versao: '', atalhos: [] };
-let layoutSalvo = local.ler(CHAVE_LAYOUT);
-let layout = completar(layoutSalvo || clonar(TELA.padrao));
+let layoutSalvo = local.ler(chaveLayout()), layout;
 let layoutPendente = false;
 let historico = [];
 let editando = false, selecionado = null, arraste = null;
 
-function completar(l) {
-    l.itens = l.itens || {};
-    for (const [id, padrao] of Object.entries(TELA.padrao.itens)) l.itens[id] = { ...padrao, ...l.itens[id] };
-    if (!Array.isArray(l.docas)) l.docas = clonar(TELA.padrao.docas);
-    if (l.colorido === undefined) l.colorido = TELA.padrao.colorido;
+const layoutPadrao = () => completar({ colorido: false, tamanho: { largura: TELA.largura, altura: TELA.altura }, componentes: clonar(TELA.padrao) });
+
+/* Preenche o que falta: componentes e opções que surgiram depois que o layout foi salvo. */
+function completar(guardado) {
+    const l = Array.isArray(guardado.componentes) ? guardado : migrar(guardado);
+    const de = l.tamanho || TELA.base;
+    if (de.largura !== TELA.largura || de.altura !== TELA.altura) l.componentes = adaptarPosicoes(l.componentes, de, TELA);
+    l.tamanho = { largura: TELA.largura, altura: TELA.altura };
+    const unico = tipo => !TIPOS[tipo]?.varios;
+    for (const d of TELA.padrao) if (unico(d.tipo) && !l.componentes.some(c => c.tipo === d.tipo)) l.componentes.push(clonar(d));
+    l.componentes = l.componentes.map(d => ({
+        r: 0, ...clonar(TIPOS[d.tipo]?.padrao || {}), ...(unico(d.tipo) && clonar(TELA.padrao.find(p => p.tipo === d.tipo) || {})), ...d,
+    }));
     return l;
 }
 
-/* Converte as quatro zonas fixas da versão antiga (1080p) em docas nas mesmas posições. */
-function migrarZonasAntigas() {
-    const antigo = local.ler('layoutIcones');
-    if (layoutSalvo || !TELA.zonasAntigas || !antigo) return;
-    const docas = TELA.zonasAntigas
-        .filter(z => z.id === 'zone-bot-left' || (antigo[z.id] || []).length)
-        .map(z => ({ ...z, apps: antigo[z.id] || [] }));
-    layout.docas = docas;
-    salvarLayout();
+/* Antes havia uma lista para cada espécie: itens fixos, docas, imagens e painéis de medidores. */
+function migrar(l) {
+    const { recursos, ...itens } = l.itens || {};
+    const lista = (nome, tipo) => (l[nome] || []).map(d => ({ ...d, tipo }));
+    const paineis = Array.isArray(l.paineis) ? lista('paineis', 'medidores')
+        : recursos ? (recursos.oculto ? [] : [{ ...recursos, id: 'painel-1', tipo: 'medidores' }])
+        : clonar(TELA.padrao.filter(d => d.tipo === 'medidores'));
+    return {
+        colorido: !!l.colorido,
+        componentes: [
+            ...Object.entries(itens).map(([id, d]) => ({ ...d, id, tipo: id })),
+            ...(l.docas ? lista('docas', 'doca') : clonar(TELA.padrao.filter(d => d.tipo === 'doca'))),
+            ...lista('imagens', 'imagem'), ...paineis,
+        ],
+    };
 }
 
 function lembrar() {
@@ -127,7 +213,7 @@ function lembrar() {
 let agendado;
 function salvarLayout() {
     layoutSalvo = layout;
-    local.gravar(CHAVE_LAYOUT, layout);
+    local.gravar(chaveLayout(), layout);
     layoutPendente = true;
     clearTimeout(agendado);
     agendado = setTimeout(enviarLayout, 600);
@@ -146,107 +232,61 @@ function mudar(acao) {
     desenharTudo();
 }
 
-/* ---------- Elementos ---------- */
-
-const elementos = {};   // id -> nó
-const dadosDe = id => layout.itens[id] || layout.docas.find(d => d.id === id);
-
-function posicionar(id) {
-    const el = elementos[id], d = dadosDe(id);
-    if (!el || !d) return;
-    el.style.left = `${d.x}px`;
-    el.style.top = `${d.y}px`;
-    el.style.fontSize = `${16 * d.s}px`;
-    el.style.transform = d.r ? `rotate(${d.r}deg)` : '';
-    el.classList.toggle('oculto', !!d.oculto);
-}
-
-function desenharDocas() {
-    $$('.doca', palco).forEach(el => el.remove());
-    for (const id of Object.keys(elementos)) if (!layout.itens[id]) delete elementos[id];
-    if (TELA.mostraTodos) {
-        const postos = new Set(layout.docas.flatMap(d => d.apps));
-        const soltos = cache.atalhos.filter(a => !postos.has(a.id)).map(a => a.id);
-        if (soltos.length) {
-            if (!layout.docas.length) layout.docas.push(clonar(TELA.docaNova));
-            layout.docas[0].apps.push(...soltos);
-        }
-    }
-    const porId = new Map(cache.atalhos.map(a => [a.id, a]));
-    for (const doca of layout.docas) {
-        const el = criar('div', 'item doca');
-        el.dataset.id = doca.id;
-        el.style.gridTemplateColumns = `repeat(${doca.cols}, 4.75em)`;
-        el.append(...doca.apps.filter(id => porId.has(id)).map(id => desenharApp(porId.get(id))));
-        palco.append(el);
-        elementos[doca.id] = el;
-        posicionar(doca.id);
-    }
-}
-
-function desenharApp(app) {
-    const el = criar('div', 'app');
-    el.dataset.app = app.id;
-    if (app.icone) {
-        const img = criar('img');
-        img.src = app.icone;
-        img.draggable = false;
-        el.append(img);
-    } else el.innerHTML = svg('app');
-    el.append(criar('span', 'nome', app.nome));
-    const tirar = botao('fechar', '', () => tirarApp(app), 'tirar');
-    tirar.title = 'Tirar';
-    el.append(tirar);
-    el.addEventListener('click', () => { if (!editando) abrirApp(app, el); });
-    return el;
+function posicionar(d) {
+    const { style, classList } = elementoDe(d.id);
+    if (TIPOS[d.tipo].cheio) return Object.assign(style, { left: 0, top: 0, width: `${TELA.largura}px`, height: `${TELA.altura}px` });
+    // Fora do modo organizar, a barra nunca passa da margem direita, mesmo ganhando botões.
+    const x = d.tipo === 'barra' && !editando ? Math.min(d.x, TELA.largura - TELA.margem - barra.offsetWidth) : d.x;
+    style.left = `${x}px`;
+    style.top = `${d.y}px`;
+    style.fontSize = `${16 * d.s}px`;
+    style.transform = d.r ? `rotate(${d.r}deg)` : '';
 }
 
 function desenharTudo() {
+    aplicarAjustes();
     document.body.classList.toggle('colorido', !!layout.colorido);
-    Object.keys(layout.itens).forEach(posicionar);
-    desenharDocas();
-    if (selecionado && !elementos[selecionado]) selecionado = null;
+    const visiveis = layout.componentes.filter(d => !d.oculto && TIPOS[d.tipo]);
+    for (const id of [...vivos.keys()]) if (!visiveis.some(d => d.id === id)) desmontar(id);
+    for (const d of visiveis) {
+        const vivo = vivos.get(d.id) || montar(d);
+        posicionar(d);
+        if (vivo.ganchos.atualizar) protegido(d.tipo, () => vivo.ganchos.atualizar(d));
+    }
+    if (!vivos.has(selecionado)) selecionado = null;
     pintarSelecao();
     pintarBarra();
-    window.aoMudarLayout?.();
 }
 
-/* ---------- Atalhos ---------- */
-
-async function abrirApp(app, el) {
-    if (el.classList.contains('abrindo')) return;
-    el.classList.add('abrindo');
-    if (DEMO) { avisar(`${app.nome} abriria agora`); await esperar(700); el.classList.remove('abrindo'); return; }
-    try {
-        // Logo depois do boot a API pode ainda estar subindo: insiste em vez de perder o clique.
-        for (let tentativa = 0; ; tentativa++) {
-            try { await pedir('POST', `/executar/${encodeURIComponent(app.id)}`); break; } catch (e) {
-                if (e instanceof ErroApi || tentativa >= 12) throw e;
-                if (!tentativa) avisar(`${app.nome} abre assim que a API responder`);
-                await esperar(1000);
-            }
-        }
-        await esperar(500);
-    } catch (e) { avisar(explicar(e)); }
-    el.classList.remove('abrindo');
+/* Cria um componente no meio da tela, ou traz de volta o que estava oculto. */
+function adicionar(tipo, opcoes = {}) {
+    const def = TIPOS[tipo], guardado = !def.varios && layout.componentes.find(d => d.tipo === tipo);
+    mudar(() => {
+        if (guardado) { dadosDe(guardado.id).oculto = false; selecionado = guardado.id; return; }
+        const d = { id: def.varios ? `${tipo}-${Date.now()}` : tipo, tipo, s: 1, r: 0, ...clonar(def.padrao), ...opcoes };
+        const passo = doTipo(tipo).length % 5 * 32, livre = d.x === undefined;
+        if (livre) Object.assign(d, { x: 0, y: 0 });
+        layout.componentes.push(d);
+        selecionado = d.id;
+        if (!livre) return;
+        desenharTudo();
+        const el = elementoDe(d.id);
+        d.x = Math.round((TELA.largura - el.offsetWidth) / 2 + passo);
+        d.y = Math.round((TELA.altura - el.offsetHeight) / 2 + passo);
+    });
 }
 
-async function tirarApp(app) {
-    if (!TELA.mostraTodos) {
-        mudar(() => layout.docas.forEach(d => { d.apps = d.apps.filter(id => id !== app.id); }));
-        return;
-    }
-    try {
-        if (!DEMO) await pedir('DELETE', `/atalhos/${encodeURIComponent(app.id)}`);
-        receberAtalhos({ versao: '', atalhos: cache.atalhos.filter(a => a.id !== app.id) });
-        avisar(`${app.nome} saiu do wallpaper`, 'Desfazer', async () => {
-            try {
-                if (DEMO) receberAtalhos({ versao: '', atalhos: [...cache.atalhos, app] });
-                else { await pedir('POST', `/removidos/${encodeURIComponent(app.id)}`); await sincronizar(); }
-            } catch (e) { avisar(explicar(e)); }
-        });
-    } catch (e) { avisar(explicar(e)); }
+function tirar(id) {
+    mudar(() => {
+        const d = dadosDe(id), def = TIPOS[d.tipo];
+        if (def.varios) layout.componentes = layout.componentes.filter(c => c.id !== id);
+        else d.oculto = true;   // guarda o lugar para quando voltar
+        def.aoTirar?.(d);
+        selecionado = null;
+    });
 }
+
+/* ---------- Sincronia com a API ---------- */
 
 function receberAtalhos(novo) {
     cache = { versao: novo.versao, atalhos: novo.atalhos };
@@ -259,10 +299,10 @@ async function sincronizar() {
     const r = await pedir('GET', `/atalhos?versao=${encodeURIComponent(cache.versao)}`);
     if (!r.igual) receberAtalhos(r);
     if (!layoutSalvo) {
-        const { layout: guardado } = await pedir('GET', `/layout/${TELA.id}`);
-        if (guardado && !layoutSalvo) {
+        const { id } = TELA, { layout: guardado } = await pedir('GET', `/layout/${id}`);
+        if (guardado && !layoutSalvo && id === TELA.id) {
             layoutSalvo = layout = completar(guardado);
-            local.gravar(CHAVE_LAYOUT, layout);
+            local.gravar(chaveLayout(), layout);
             desenharTudo();
         }
     }
@@ -284,6 +324,22 @@ async function manterSincronizado() {
     }
 }
 
+/* Troca o layout deste monitor sem recarregar a página. */
+function trocarLayout(numero) {
+    clearTimeout(agendado);
+    enviarLayout();
+    localStorage.setItem('wallpaper.tela', numero);
+    usarLayout(numero);
+    for (const id of [...vivos.keys()]) desmontar(id);
+    historico = [];
+    selecionado = null;
+    layoutSalvo = local.ler(chaveLayout());
+    layout = layoutSalvo ? completar(layoutSalvo) : layoutPadrao();
+    desenharTudo();
+    emitir('minuto', new Date());
+    if (!DEMO) sincronizar().catch(() => {});
+}
+
 /* ---------- Avisos ---------- */
 
 const aviso = criar('div', 'aviso');
@@ -301,25 +357,26 @@ function avisar(texto, acao, aoClicar) {
     avisoSome = setTimeout(() => aviso.classList.remove('visivel'), acao ? 8000 : 4000);
 }
 
-/* ---------- Barra principal e barra do elemento ---------- */
+/* ---------- Barra de botões, o único componente que o núcleo conhece ---------- */
 
-const barra = criar('div', 'barra item');
-barra.dataset.id = 'barra';
+let barra;
+componente('barra', {
+    nome: 'Barra', fixo: true,
+    montar(el) { barra = el; return { desmontar() { barra = null; } }; },
+});
 const ferramentas = criar('div', 'ferramentas');
 const guiaX = criar('div', 'guia vertical'), guiaY = criar('div', 'guia horizontal');
 
 function pintarBarra() {
+    if (!barra) return;
     if (!editando) {
         const alca = criar('span', 'alca');
         alca.innerHTML = svg('alca');
-        barra.replaceChildren(
-            alca,
-            botao('mais', 'Atalho', abrirPainel),
-            botao('editar', 'Organizar', alternarEdicao),
-        );
+        barra.replaceChildren(alca, botao('mais', 'Atalho', () => abrirPainel()),
+            botao('ajustes', 'Ajustes', abrirAjustes), botao('editar', 'Organizar', alternarEdicao));
+        posicionar(dadosDe(barra.dataset.id));
         return;
     }
-    const ocultos = Object.entries(layout.itens).filter(([, d]) => d.oculto);
     const desfazer = botao('desfazer', 'Desfazer', () => {
         layout = completar(JSON.parse(historico.pop()));
         salvarLayout();
@@ -327,18 +384,17 @@ function pintarBarra() {
     });
     desfazer.disabled = !historico.length;
     barra.replaceChildren(
-        botao('mais', 'Atalho', abrirPainel),
-        botao('app', 'Nova doca', novaDoca),
+        botao('mais', 'Atalho', () => abrirPainel()),
+        botao('camadas', 'Componente', abrirComponentes),
+        botao('ajustes', 'Ajustes', abrirAjustes),
         desfazer,
         botao(layout.colorido ? 'ok' : 'app', layout.colorido ? 'Ícones em cor' : 'Ícones sem cor',
             () => mudar(() => { layout.colorido = !layout.colorido; })),
         botao('atualizar', 'Layout padrão', () => mudar(() => {
-            const apps = layout.docas.flatMap(d => d.apps);
-            layout = completar(clonar(TELA.padrao));
-            if (layout.docas.length) layout.docas[0].apps = apps;
-            else if (apps.length) layout.docas = [{ ...clonar(TELA.docaNova), apps }];
+            const antigo = layout;
+            layout = { ...layoutPadrao(), ajustes: antigo.ajustes };
+            for (const def of Object.values(TIPOS)) def.aoVoltarAoPadrao?.(antigo);
         })),
-        ...ocultos.map(([id]) => botao('mais', TELA.nomes[id], () => mudar(() => { layout.itens[id].oculto = false; }))),
         botao('ok', 'Pronto', alternarEdicao, 'principal'),
     );
 }
@@ -352,53 +408,103 @@ function alternarEdicao() {
     pintarBarra();
 }
 
-function novaDoca() {
-    mudar(() => {
-        const doca = { ...clonar(TELA.docaNova), id: `doca-${Date.now()}` };
-        doca.x += (layout.docas.length % 5) * 32;
-        doca.y += (layout.docas.length % 5) * 32;
-        layout.docas.push(doca);
-        selecionado = doca.id;
-    });
+/* ---------- Ferramentas do componente selecionado ---------- */
+
+const limitar = (v, min, max) => Math.round(Math.min(max, Math.max(min, v)) * 100) / 100;
+
+/* Botões de menos e mais colunas, para componentes em grade. */
+function ferramentasDeColunas(d, max, alterar) {
+    const passo = n => () => alterar(x => { x.cols = limitar(x.cols + n, 1, max); });
+    return [botao('estreitar', '', passo(-1)), criar('output', '', `${d.cols} col.`), botao('alargar', '', passo(1))];
+}
+
+/* ---------- Giro ---------- */
+
+const angulo = graus => (Math.round(graus) % 360 + 360) % 360;
+const alcaGiro = botao('girar', '', () => {}, 'alca-giro');
+alcaGiro.append(criar('output'));
+let cantoGiro = [1, 1];
+
+/* O ângulo atual também é um botão: endireita o componente. */
+function botaoAngulo(d, alterar) {
+    const b = criar('button', 'angulo', `${angulo(d.r)}°`);
+    b.title = 'Endireitar';
+    b.disabled = !angulo(d.r);
+    b.addEventListener('click', () => alterar(x => { x.r = 0; }));
+    return b;
+}
+
+const centroDe = (el, d) => ({ x: d.x + el.offsetWidth / 2, y: d.y + el.offsetHeight / 2 });
+
+/* A alça acompanha um canto do componente, girando junto. */
+function posicionarGiro() {
+    const el = elementoDe(selecionado), d = dadosDe(selecionado), mostra = !!(editando && el && !TIPOS[d.tipo].cheio);
+    alcaGiro.classList.toggle('visivel', mostra);
+    if (!mostra) return;
+    const c = centroDe(el, d), a = d.r * Math.PI / 180;
+    const ponto = ([lx, ly]) => {
+        const x = lx * (el.offsetWidth / 2 + 14), y = ly * (el.offsetHeight / 2 + 14);
+        return { x: c.x + x * Math.cos(a) - y * Math.sin(a), y: c.y + x * Math.sin(a) + y * Math.cos(a) };
+    };
+    const cabe = p => p.x > 24 && p.y > 24 && p.x < TELA.largura - 24 && p.y < TELA.altura - 24;
+    if (!arraste?.giro) cantoGiro = [[1, 1], [1, -1], [-1, 1], [-1, -1]].find(canto => cabe(ponto(canto))) || [1, 1];
+    const p = ponto(cantoGiro);
+    alcaGiro.style.left = `${Math.max(24, Math.min(TELA.largura - 24, p.x))}px`;
+    alcaGiro.style.top = `${Math.max(24, Math.min(TELA.altura - 24, p.y))}px`;
+}
+
+alcaGiro.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const p = noPalco(e), d = dadosDe(selecionado), c = centroDe(elementoDe(d.id), d);
+    arraste = { id: d.id, giro: { c, anterior: Math.atan2(p.y - c.y, p.x - c.x), r: d.r }, inicio: p, moveu: false };
+});
+
+/* Qualquer ângulo, grau a grau, com um encaixe leve a cada 15°. */
+function girarItem(p) {
+    const { giro, id } = arraste, d = dadosDe(id), agora = Math.atan2(p.y - giro.c.y, p.x - giro.c.x);
+    const passo = agora - giro.anterior;
+    giro.r += Math.atan2(Math.sin(passo), Math.cos(passo)) * 180 / Math.PI;
+    giro.anterior = agora;
+    const encaixe = Math.round(giro.r / 15) * 15;
+    d.r = angulo(Math.abs(giro.r - encaixe) < 3 ? encaixe : giro.r);
+    posicionar(d);
+    posicionarGiro();
+    $('output', alcaGiro).textContent = `${d.r}°`;
+    alcaGiro.classList.add('girando');
+    ferramentas.classList.remove('visivel');
 }
 
 function pintarSelecao() {
     $$('.item.selecionado').forEach(el => el.classList.remove('selecionado'));
-    ferramentas.classList.toggle('visivel', !!(editando && selecionado && elementos[selecionado]));
-    if (!editando || !selecionado || !elementos[selecionado]) return;
-    const id = selecionado, el = elementos[id], d = dadosDe(id), ehDoca = !layout.itens[id];
+    const id = selecionado, el = elementoDe(id), mostra = !!(editando && el);
+    ferramentas.classList.toggle('visivel', mostra);
+    posicionarGiro();
+    if (!mostra) return;
+    const d = dadosDe(id), def = TIPOS[d.tipo];
+    const alterar = acao => mudar(() => acao(dadosDe(id)));
+    const tamanho = n => () => alterar(x => { x.s = limitar(x.s + n, ...def.escala); });
+    // Vai para o próximo múltiplo de 15°, mesmo saindo de um ângulo solto.
+    const girarPasso = lado => () => alterar(x => { x.r = angulo((lado > 0 ? Math.floor(x.r / 15 + 1) : Math.ceil(x.r / 15 - 1)) * 15); });
     el.classList.add('selecionado');
-    const passo = (campo, valor, min, max) => () => mudar(() => {
-        d2()[campo] = Math.round(Math.min(max, Math.max(min, d2()[campo] + valor)) * 100) / 100;
-    });
-    const d2 = () => dadosDe(id);
     ferramentas.replaceChildren(
-        botao('menos', '', passo('s', -.1, .4, 3)),
-        criar('output', '', `${Math.round(d.s * 100)}%`),
-        botao('mais', '', passo('s', .1, .4, 3)),
-        botao('girar', '', () => mudar(() => { d2().r = ((d2().r || 0) + 15) % 360; })),
-        ...(ehDoca ? [
-            botao('estreitar', '', passo('cols', -1, 1, 20)),
-            criar('output', '', `${d.cols} col.`),
-            botao('alargar', '', passo('cols', 1, 1, 20)),
-        ] : []),
-        ...(ehDoca && TELA.mostraTodos && layout.docas.length < 2 ? [] : [
-            botao(ehDoca ? 'fechar' : 'ocultar', '', () => mudar(() => {
-                if (!ehDoca) { d2().oculto = true; } else {
-                    layout.docas = layout.docas.filter(x => x.id !== id);
-                    if (TELA.mostraTodos) layout.docas[0].apps.push(...d.apps);
-                }
-                selecionado = null;
-            })),
+        ...(def.cheio ? [] : [
+            botao('menos', '', tamanho(-.1)), criar('output', '', `${Math.round(d.s * 100)}%`), botao('mais', '', tamanho(.1)),
+            botao('girar_volta', '', girarPasso(-1)),
+            botaoAngulo(d, alterar),
+            botao('girar', '', girarPasso(1)),
         ]),
+        ...(def.ferramentas?.(d, alterar) || []),
+        ...(def.podeTirar?.(d) === false ? [] : [botao(def.varios ? 'fechar' : 'ocultar', '', () => tirar(id))]),
     );
     posicionarFerramentas();
 }
 
 function posicionarFerramentas() {
-    const el = elementos[selecionado];
+    const el = elementoDe(selecionado);
     if (!el) return;
-    const r = el.getBoundingClientRect();
+    const r = (TIPOS[dadosDe(selecionado).tipo].cheio ? $('.rotulo', el) : el).getBoundingClientRect();
     const larg = ferramentas.offsetWidth, alt = ferramentas.offsetHeight;
     const x = ((r.left + r.right) / 2 - margemX) / escala - larg / 2;
     let y = (r.top - margemY) / escala - alt - 40;
@@ -407,29 +513,26 @@ function posicionarFerramentas() {
     ferramentas.style.top = `${Math.max(12, Math.min(TELA.altura - alt - 12, y))}px`;
 }
 
-/* ---------- Arrastar elementos e ícones ---------- */
+/* ---------- Arrastar componentes e as peças de dentro deles ---------- */
 
 palco.addEventListener('mousedown', e => {
     if (e.button !== 0 || e.target.closest('button, .painel')) return;
-    const app = e.target.closest('.app'), item = e.target.closest('.item');
+    const peca = e.target.closest('[data-peca]'), item = e.target.closest('.item');
     if (item && (item === barra) === editando) return; // a barra só se move fora do modo organizar
     if (!item) { selecionado = null; pintarSelecao(); return; }
     e.preventDefault();
-    const p = noPalco(e);
-    if (app) return pegarApp(app, p);
-    const id = item.dataset.id;
-    if (item !== elementos[id]) return;
-    if (id !== 'barra' && selecionado !== id) { selecionado = id; pintarSelecao(); }
-    const d = dadosDe(id);
-    arraste = { tipo: 'item', id, dx: p.x - d.x, dy: p.y - d.y, inicio: p, moveu: false };
+    const p = noPalco(e), id = item.dataset.id, d = dadosDe(id);
+    if (!d) return;
+    if (peca) return pegarPeca(peca, item, p);
+    if (item !== barra && selecionado !== id) { selecionado = id; pintarSelecao(); }
+    if (!TIPOS[d.tipo].cheio) arraste = { id, dx: p.x - (item === barra ? item.offsetLeft : d.x), dy: p.y - d.y, inicio: p, moveu: false };
 });
 
-function pegarApp(app, p) {
-    const fantasma = app.cloneNode(true);
-    const doca = app.closest('.doca');
+function pegarPeca(peca, dono, p) {
+    const fantasma = peca.cloneNode(true);
     fantasma.classList.add('fantasma');
-    fantasma.style.fontSize = doca.style.fontSize;
-    arraste = { tipo: 'app', app, fantasma, inicio: p, moveu: false };
+    fantasma.style.fontSize = dono.style.fontSize;
+    arraste = { peca, fantasma, dono: dono.dataset.id, inicio: p, moveu: false };
 }
 
 addEventListener('mousemove', e => {
@@ -439,35 +542,38 @@ addEventListener('mousemove', e => {
         if (Math.hypot(p.x - arraste.inicio.x, p.y - arraste.inicio.y) < 5) return;
         arraste.moveu = true;
         lembrar();
-        if (arraste.tipo === 'app') { palco.append(arraste.fantasma); arraste.app.classList.add('lugar'); }
+        if (arraste.peca) { palco.append(arraste.fantasma); arraste.peca.classList.add('lugar'); }
     }
-    if (arraste.tipo === 'app') moverApp(e, p); else moverItem(p);
+    if (arraste.giro) girarItem(p); else if (arraste.peca) moverPeca(e, p); else moverItem(p);
 });
 
-function moverApp(e, p) {
-    const { app, fantasma } = arraste;
+/* Uma peça troca de lugar na própria grade ou passa para outro componente do mesmo tipo. */
+function moverPeca(e, p) {
+    const { peca, fantasma, dono } = arraste;
     fantasma.style.left = `${p.x - fantasma.offsetWidth / 2}px`;
     fantasma.style.top = `${p.y - fantasma.offsetHeight / 2}px`;
-    const alvo = document.elementFromPoint(e.clientX, e.clientY);
-    const outro = alvo?.closest('.app'), doca = alvo?.closest('.doca');
-    if (outro === app) return;
-    if (outro) {
-        const irmaos = [...outro.parentNode.children];
-        const depois = outro.parentNode === app.parentNode && irmaos.indexOf(app) < irmaos.indexOf(outro);
-        outro.parentNode.insertBefore(app, depois ? outro.nextSibling : outro);
-    } else if (doca && doca !== app.parentNode) doca.append(app);
+    const alvo = document.elementFromPoint(e.clientX, e.clientY), item = alvo?.closest('.item');
+    if (!item || dadosDe(item.dataset.id)?.tipo !== dadosDe(dono).tipo) return;
+    const outra = alvo.closest('[data-peca]');
+    if (outra === peca) return;
+    if (item !== peca.parentNode && $$('[data-peca]', item).some(x => x.dataset.peca === peca.dataset.peca)) return; // já existe lá
+    if (outra) {
+        const irmas = [...item.children];
+        const depois = item === peca.parentNode && irmas.indexOf(peca) < irmas.indexOf(outra);
+        item.insertBefore(peca, depois ? outra.nextSibling : outra);
+    } else if (item !== peca.parentNode) item.insertBefore(peca, $('.rotulo', item));
 }
 
 function moverItem(p) {
-    const { id } = arraste, el = elementos[id], d = dadosDe(id);
+    const { id } = arraste, el = elementoDe(id), d = dadosDe(id);
     const w = el.offsetWidth, h = el.offsetHeight;
     let x = Math.max(-w / 2, Math.min(TELA.largura - w / 2, p.x - arraste.dx));
     let y = Math.max(-h / 2, Math.min(TELA.altura - h / 2, p.y - arraste.dy));
     const linhasX = [TELA.margem, TELA.largura / 2, TELA.largura - TELA.margem];
     const linhasY = [TELA.margem, TELA.altura / 2, TELA.altura - TELA.margem];
-    for (const [outro, no] of Object.entries(elementos)) {
-        const o = dadosDe(outro);
-        if (outro === id || !o || o.oculto || o.r || !no.offsetWidth) continue;
+    for (const o of layout.componentes) {
+        const no = elementoDe(o.id);
+        if (o.id === id || !no?.offsetWidth || o.r || TIPOS[o.tipo].cheio) continue;
         linhasX.push(o.x, o.x + no.offsetWidth / 2, o.x + no.offsetWidth);
         linhasY.push(o.y, o.y + no.offsetHeight / 2, o.y + no.offsetHeight);
     }
@@ -486,8 +592,8 @@ function moverItem(p) {
     guiaY.style.top = `${ey.linha}px`;
     d.x = Math.round(ex.pos);
     d.y = Math.round(ey.pos);
-    posicionar(id);
-    if (id === selecionado) posicionarFerramentas();
+    posicionar(d);
+    if (id === selecionado) { posicionarFerramentas(); posicionarGiro(); }
 }
 
 addEventListener('mouseup', () => {
@@ -495,193 +601,60 @@ addEventListener('mouseup', () => {
     const a = arraste;
     arraste = null;
     guiaX.style.display = guiaY.style.display = 'none';
-    if (!a.moveu) return;
-    if (a.tipo === 'app') {
+    alcaGiro.classList.remove('girando');
+    if (!a.moveu) {
+        if (a.peca) { selecionado = a.dono; pintarSelecao(); }
+        return;
+    }
+    if (a.peca) {
         a.fantasma.remove();
-        const visiveis = new Set(cache.atalhos.map(x => x.id));
-        for (const doca of layout.docas) {
-            const naTela = $$('.app', elementos[doca.id]).map(x => x.dataset.app);
-            doca.apps = [...naTela, ...doca.apps.filter(id => !visiveis.has(id))];
+        for (const d of doTipo(dadosDe(a.dono).tipo)) {
+            if (vivos.has(d.id)) TIPOS[d.tipo].soltarPecas(d, $$('[data-peca]', elementoDe(d.id)).map(x => x.dataset.peca));
         }
     }
     salvarLayout();
     desenharTudo();
 });
 
-/* ---------- Painel de cadastro ----------
-   O Wallpaper Engine não entrega teclado ao wallpaper, por isso tudo aqui funciona só com cliques. */
+/* ---------- Painel ----------
+   O Wallpaper Engine não entrega teclado ao wallpaper, por isso tudo funciona só com cliques. */
 
 const painel = criar('div', 'painel');
-let origem = 'desktop', pagina = 0, pedidoAtual = 0;
-const ORIGENS = [
-    ...(TELA.mostraTodos ? [] : [['cadastrados', 'Já cadastrados']]),
-    ['desktop', 'Área de trabalho'], ['menu', 'Menu Iniciar'],
-];
-
-function abrirPainel() {
-    if (!TELA.mostraTodos) origem = 'cadastrados';
-    pagina = 0;
-    painel.classList.add('visivel');
-    carregarPainel();
-}
+let pedidoAtual = 0;   // descarta respostas que chegam depois que o painel mudou
 const fecharPainel = () => { pedidoAtual++; painel.classList.remove('visivel'); };
 
-async function carregarPainel() {
-    const meu = ++pedidoAtual;
-    const abas = criar('nav');
-    for (const [id, nome] of ORIGENS) {
-        const b = criar('button', id === origem ? 'ativa' : '', nome);
-        b.addEventListener('click', () => { origem = id; pagina = 0; carregarPainel(); });
-        abas.append(b);
-    }
+function abrirFolha(titulo, conteudo, fechar = botao('fechar', '', fecharPainel, 'redondo')) {
+    pedidoAtual++;
     const topo = criar('header');
-    topo.append(criar('h2', '', 'Adicionar atalho'), botao('fechar', '', fecharPainel, 'redondo'));
-    const lista = criar('div', 'lista'), rodape = criar('footer');
-    lista.append(criar('p', '', 'Carregando…'));
-    painel.replaceChildren(topo, abas, lista, rodape);
+    topo.append(criar('h2', '', titulo), fechar);
+    painel.replaceChildren(topo, ...conteudo);
+    painel.classList.add('visivel');
+    return pedidoAtual;
+}
 
-    let r;
-    try { r = await buscarOpcoes(); } catch (e) {
-        if (meu === pedidoAtual) lista.replaceChildren(criar('p', '', explicar(e)));
-        return;
+function abrirComponentes() {
+    const lista = criar('div', 'lista componentes');
+    for (const [tipo, def] of Object.entries(TIPOS)) {
+        if (def.fixo || (!def.varios && layout.componentes.some(d => d.tipo === tipo && !d.oculto))) continue;
+        lista.append(botao(def.icone, def.nome, () => { fecharPainel(); (def.adicionar || (() => adicionar(tipo)))(); }, 'opcao'));
     }
-    if (meu !== pedidoAtual) return;
-    lista.replaceChildren(...r.itens.map(opcao));
-    if (!r.itens.length) lista.append(criar('p', '', 'Tudo o que está aqui já foi adicionado.'));
-    pagina = r.pagina;
-    const irPara = n => () => { pagina = n; carregarPainel(); };
-    const antes = botao('antes', '', irPara(pagina - 1), 'redondo');
-    const depois = botao('depois', '', irPara(pagina + 1), 'redondo');
-    antes.disabled = pagina <= 0;
-    depois.disabled = pagina >= r.paginas - 1;
-    rodape.append(botao('pasta', 'Procurar no computador…', procurarArquivo, 'principal'), criar('i'),
-        antes, criar('output', '', `${pagina + 1} de ${r.paginas}`), depois);
+    abrirFolha('Adicionar componente', [lista]);
 }
 
-async function buscarOpcoes() {
-    if (origem !== 'cadastrados') {
-        if (DEMO) return { itens: DEMO_APPS.slice(0, 9).map(a => ({ codigo: a.id, nome: a.nome, icone: null })), pagina: 0, paginas: 1 };
-        return pedir('GET', `/disponiveis?origem=${origem}&pagina=${pagina}`);
+/* Lista de dados para ligar e desligar, com o valor de agora. opcoes: [{ id, nome, valor }] */
+function abrirEscolha(titulo, opcoes, escolhidos, alternar) {
+    const lista = criar('div', 'lista escolhas');
+    for (const { id, nome, valor } of opcoes) {
+        const b = criar('button', 'escolha');
+        b.append(criar('strong', '', valor || '--'), criar('span', '', nome));
+        const pintar = () => b.classList.toggle('ligada', escolhidos().includes(id));
+        b.addEventListener('click', () => { alternar(id); pintar(); });
+        pintar();
+        lista.append(b);
     }
-    const aqui = new Set(layout.docas.flatMap(d => d.apps));
-    const livres = cache.atalhos.filter(a => !aqui.has(a.id));
-    const paginas = Math.max(1, Math.ceil(livres.length / 24));
-    const p = Math.min(pagina, paginas - 1);
-    return { pagina: p, paginas, itens: livres.slice(p * 24, p * 24 + 24).map(a => ({ ...a, codigo: a.id })) };
+    abrirFolha(titulo, [lista], botao('ok', 'Pronto', fecharPainel, 'principal'));
 }
-
-function opcao(item) {
-    const b = criar('button', 'opcao');
-    if (item.icone) { const img = criar('img'); img.src = item.icone; b.append(img); } else b.innerHTML = svg('app');
-    b.append(criar('span', '', item.nome));
-    b.addEventListener('click', async () => {
-        b.disabled = true;
-        try {
-            if (origem === 'cadastrados') colocarNaDoca([item.codigo]);
-            else if (DEMO) avisar(`${item.nome} seria adicionado`);
-            else await receberNovos((await pedir('POST', '/atalhos', { origem, codigo: item.codigo })).ids);
-            b.classList.add('feito');
-        } catch (e) { b.disabled = false; avisar(explicar(e)); }
-    });
-    return b;
-}
-
-async function procurarArquivo(e) {
-    if (DEMO) return avisar('A janela do Windows abriria agora');
-    const b = e.currentTarget;
-    b.disabled = true;
-    try {
-        const { ids } = await pedir('POST', '/atalhos/procurar');
-        if (ids.length) { await receberNovos(ids); avisar(ids.length > 1 ? `${ids.length} atalhos adicionados` : 'Atalho adicionado'); }
-    } catch (erro) { avisar(explicar(erro)); }
-    b.disabled = false;
-}
-
-async function receberNovos(ids) {
-    colocarNaDoca(ids);
-    await sincronizar();
-}
-
-function colocarNaDoca(ids) {
-    mudar(() => {
-        const doca = layout.docas.find(d => d.id === selecionado) || layout.docas[0];
-        if (doca) doca.apps.push(...ids);
-        else layout.docas.push({ ...clonar(TELA.docaNova), apps: ids });
-    });
-}
-
-/* ---------- Relógio, clima e lua ---------- */
-
-function atualizarRelogio() {
-    const agora = new Date();
-    const dois = n => String(n).padStart(2, '0');
-    $('#hora').textContent = dois(agora.getHours());
-    $('#minuto').textContent = dois(agora.getMinutes());
-    $('#data').textContent = agora.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
-    pintarLua(agora);
-    setTimeout(atualizarRelogio, 60000 - (Date.now() % 60000) + 20);
-}
-
-const FASES = ['Lua nova', 'Lua crescente', 'Quarto crescente', 'Crescente gibosa', 'Lua cheia', 'Minguante gibosa', 'Quarto minguante', 'Lua minguante'];
-function pintarLua(agora) {
-    const ciclo = 29.530588853;
-    const fase = (((agora - Date.UTC(2000, 0, 6, 18, 14)) / 864e5 / ciclo) % 1 + 1) % 1;
-    const rx = Math.abs(Math.cos(2 * Math.PI * fase)) * 10;
-    // No hemisfério sul a lua crescente é iluminada pela esquerda.
-    const esquerda = (fase < .5) === (local_clima.latitude < 0);
-    const gibosa = fase > .25 && fase < .75;
-    $('#lua-luz').setAttribute('d', `M0-10A10 10 0 0 ${esquerda ? 0 : 1} 0 10A${rx} 10 0 0 ${esquerda !== gibosa ? 1 : 0} 0-10`);
-    $('#lua-nome').textContent = FASES[Math.round(fase * 8) % 8];
-    $('#lua-luzpct').textContent = `${Math.round((1 - Math.cos(2 * Math.PI * fase)) * 50)}% iluminada`;
-}
-
-const local_clima = { latitude: -25.4284, longitude: -49.2733 };
-const CLIMAS = [
-    [[0], 'sol', 'Céu limpo'], [[1], 'solnuvem', 'Quase limpo'], [[2], 'solnuvem', 'Parcialmente nublado'], [[3], 'nuvem', 'Nublado'],
-    [[45, 48], 'neblina', 'Neblina'], [[51, 53, 55, 56, 57], 'chuva', 'Garoa'], [[61, 66], 'chuva', 'Chuva leve'],
-    [[63], 'chuva', 'Chuva'], [[65, 67], 'chuva', 'Chuva forte'], [[71, 73, 75, 77, 85, 86], 'neve', 'Neve'],
-    [[80, 81], 'chuva', 'Pancadas de chuva'], [[82], 'chuva', 'Temporal'], [[95, 96, 99], 'raio', 'Trovoada'],
-];
-function pintarClima(c) {
-    const [, icone, nome] = CLIMAS.find(([codigos]) => codigos.includes(c.weather_code)) || [0, 'nuvem', 'Tempo indefinido'];
-    $('#clima-icone').innerHTML = svg(icone);
-    $('#clima-temp').textContent = `${Math.round(c.temperature_2m)}°`;
-    $('#clima-nome').textContent = nome;
-    $('#clima-extra').textContent = `Umidade ${c.relative_humidity_2m}%, vento ${Math.round(c.wind_speed_10m)} km/h`;
-}
-let climaAgendado;
-async function buscarClima() {
-    clearTimeout(climaAgendado);
-    let proxima = 30 * 60000;
-    try {
-        const { latitude, longitude } = local_clima;
-        const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m`);
-        if (!r.ok) throw new Error(r.status);
-        const { current } = await r.json();
-        local.gravar('wallpaper.clima', { quando: Date.now(), current });
-        pintarClima(current);
-    } catch { proxima = 20000; }
-    climaAgendado = setTimeout(buscarClima, proxima);
-}
-
-/* ---------- Música (integração de mídia do Wallpaper Engine) ---------- */
-
-function ligarMusica() {
-    const caixa = $('#musica'), capa = $('#musica-capa');
-    const mostrar = (titulo, artista) => {
-        caixa.classList.toggle('vazia', !titulo);
-        $('#musica-titulo').textContent = titulo || 'Nada tocando';
-        $('#musica-artista').textContent = artista || '';
-    };
-    const pintarCapa = url => { capa.innerHTML = svg('nota'); if (url) { const i = criar('img'); i.src = url; capa.replaceChildren(i); } };
-    pintarCapa('');
-    mostrar(DEMO ? 'Nome da música' : '', DEMO ? 'Artista' : '');
-    window.wallpaperRegisterMediaPropertiesListener?.(e => mostrar(e.title, e.artist));
-    window.wallpaperRegisterMediaThumbnailListener?.(e => pintarCapa(e.thumbnail));
-    window.wallpaperRegisterMediaTimelineListener?.(e => {
-        $('#musica-tempo').style.transform = `scaleX(${e.duration ? Math.min(1, e.position / e.duration) : 0})`;
-    });
-}
+const comOuSem = (lista, id) => lista.includes(id) ? lista.filter(x => x !== id) : [...lista, id];
 
 /* ---------- Áudio ---------- */
 
@@ -715,49 +688,199 @@ function animar(agora) {
     if (dt < 1000 / fps - 2) return;
     quadroAnterior = agora;
     suavizarAudio(Math.min(dt, 100), agora);
-    window.desenharQuadro(Math.min(dt, 100), agora);
+    emitir('quadro', Math.min(dt, 100), agora);
+}
+
+/* Para animações lentas: sem som, 30 quadros por segundo bastam. Devolve 0 quando é para pular. */
+function ritmoCalmo() {
+    let sobra = 0;
+    return dt => {
+        sobra += dt;
+        if (audio.volume < .0005 && sobra < 31) return 0;
+        const total = sobra;
+        sobra = 0;
+        return total;
+    };
+}
+
+/* ---------- Ajustes: cores e sensibilidade ----------
+   Ficam no layout de cada tela e valem mais que as propriedades do Wallpaper Engine. */
+
+const CORES = {
+    fundo: 'Fundo', texto: 'Texto e horas', secundario: 'Texto secundário', detalhes: 'Ícones e medidores',
+    trilho: 'Trilhos das barras', painel: 'Painéis e menus', destaque: 'Destaque e avisos',
+};
+const doEngine = { cores: {}, som: 100 };   // o que veio das propriedades
+const aplicadas = {};
+
+const sensibilidade = () => layout?.ajustes?.som ?? doEngine.som;
+const corOriginal = nome => doEngine.cores[nome] || TELA.variaveis[`--${nome}`];
+
+function aplicarAjustes() {
+    audio.ganho = 1.8 * sensibilidade() / 100;
+    const minhas = layout?.ajustes?.cores || {};
+    let mudou = false;
+    for (const nome of new Set([...Object.keys(doEngine.cores), ...Object.keys(minhas), ...Object.keys(aplicadas)])) {
+        const cor = minhas[nome] || corOriginal(nome) || '';
+        if (aplicadas[nome] === cor) continue;
+        aplicadas[nome] = cor;
+        document.documentElement.style.setProperty(`--${nome}`, cor);   // vazio volta ao CSS
+        mudou = true;
+    }
+    if (mudou) emitir('cores');
+}
+
+function ajustar(acao) {
+    layout.ajustes = { ...layout.ajustes, cores: { ...layout.ajustes?.cores } };
+    acao(layout.ajustes);
+    aplicarAjustes();
+}
+
+const hex = ([r, g, b]) => '#' + [r, g, b].map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+const rgbDe = cor => cor[0] === '#' ? cor.match(/\w\w/g).map(v => parseInt(v, 16)) : cor.match(/[\d.]+/g).slice(0, 3).map(Number);
+
+function paraHsv(cor) {
+    const [r, g, b] = rgbDe(cor).map(v => v / 255), max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+    const h = !d ? 0 : max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return { h: h * 60, s: max ? d / max * 100 : 0, v: max * 100 };
+}
+
+function deHsv({ h, s, v }) {
+    const canal = n => { const k = (n + h / 60) % 6; return 255 * v / 100 * (1 - s / 100 * Math.max(0, Math.min(k, 4 - k, 1))); };
+    return hex([canal(5), canal(3), canal(1)]);
+}
+
+/* Controle deslizante próprio: o do navegador não garante a cor do trilho. */
+let deslizando = null;
+function deslizante(min, max, aoMudar) {
+    const el = criar('div', 'deslizante'), trilho = criar('i'), bola = criar('b');
+    el.append(trilho, bola);
+    el.pintar = (valor, fundo) => {
+        bola.style.left = `${(valor - min) / (max - min) * 100}%`;
+        if (fundo) trilho.style.background = fundo;
+    };
+    const mover = e => {
+        const r = trilho.getBoundingClientRect();
+        aoMudar(min + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (max - min));
+    };
+    el.addEventListener('mousedown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        lembrar();
+        deslizando = mover;
+        mover(e);
+    });
+    return el;
+}
+addEventListener('mousemove', e => deslizando?.(e));
+addEventListener('mouseup', () => { if (deslizando) { deslizando = null; salvarLayout(); } });
+
+function abrirAjustes() {
+    const linha = (nome, ...resto) => { const l = criar('div', 'ajuste'); l.append(criar('span', '', nome), ...resto); return l; };
+
+    const valorSom = criar('output');
+    const pintarSom = () => { barraSom.pintar(sensibilidade()); valorSom.textContent = `${sensibilidade()}%`; };
+    const mudarSom = v => { ajustar(a => { a.som = Math.max(20, Math.min(400, Math.round(v / 5) * 5)); }); pintarSom(); };
+    const barraSom = deslizante(20, 400, mudarSom);
+    const passo = n => () => { lembrar(); mudarSom(sensibilidade() + n); salvarLayout(); };
+    const som = linha('Sensibilidade do som', botao('menos', '', passo(-10), 'redondo'), barraSom, botao('mais', '', passo(10), 'redondo'), valorSom);
+
+    const numeros = Array.from({ length: LAYOUTS }, (_, i) => {
+        const b = criar('button', TELA.numero === i + 1 ? 'redondo escolhido' : 'redondo', i + 1);
+        b.addEventListener('click', () => { if (TELA.numero !== i + 1) { trocarLayout(i + 1); abrirAjustes(); } });
+        return b;
+    });
+    const monitor = linha('Layout deste monitor', ...numeros, criar('small', '', 'Dois monitores do mesmo formato? Use um número em cada.'));
+
+    // Só aparecem as cores do que está na tela.
+    const nomes = { ...CORES };
+    for (const { tipo } of vivos.values()) Object.assign(nomes, TIPOS[tipo].cores);
+    let escolhida = 'fundo', hsv;
+    const lista = criar('div', 'lista cores');
+    for (const [nome, texto] of Object.entries(nomes)) {
+        const b = criar('button', 'cor'), amostra = criar('i');
+        b.dataset.cor = nome;
+        amostra.style.background = `var(--${nome})`;
+        b.append(amostra, criar('span', '', texto));
+        b.addEventListener('click', () => { escolhida = nome; pintarCores(); });
+        lista.append(b);
+    }
+    const mexer = (chave, max) => deslizante(0, max, v => {
+        hsv[chave] = v;
+        ajustar(a => { a.cores[escolhida] = deHsv(hsv); });
+        pintarControles();
+    });
+    const h = mexer('h', 360), s = mexer('s', 100), v = mexer('v', 100);
+    const original = botao('desfazer', 'Voltar esta cor', () => restaurar(a => { delete a.cores[escolhida]; }));
+    const todas = botao('atualizar', 'Cores originais', () => {
+        const antes = clonar(layout.ajustes.cores);
+        restaurar(a => { a.cores = {}; });
+        avisar('Cores originais de volta', 'Desfazer', () => { restaurar(a => { a.cores = antes; }); });
+    });
+    const restaurar = acao => { lembrar(); ajustar(acao); salvarLayout(); pintarCores(); };
+
+    function pintarControles() {
+        const em = parte => deHsv({ ...hsv, ...parte });
+        h.pintar(hsv.h, 'linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)');
+        s.pintar(hsv.s, `linear-gradient(90deg, ${em({ s: 0 })}, ${em({ s: 100 })})`);
+        v.pintar(hsv.v, `linear-gradient(90deg, #000, ${em({ v: 100 })})`);
+        original.disabled = !layout.ajustes?.cores?.[escolhida];
+        todas.disabled = !Object.keys(layout.ajustes?.cores || {}).length;
+    }
+    function pintarCores() {
+        hsv = paraHsv(lerCor(escolhida));
+        for (const b of lista.children) b.classList.toggle('ligada', b.dataset.cor === escolhida);
+        pintarControles();
+    }
+
+    const rodape = criar('footer');
+    rodape.append(original, criar('i'), todas);
+    abrirFolha('Ajustes', [monitor, som, lista, linha('Cor', h), linha('Intensidade', s), linha('Brilho', v), rodape], botao('ok', 'Pronto', fecharPainel, 'principal'));
+    pintarSom();
+    pintarCores();
 }
 
 /* ---------- Propriedades do Wallpaper Engine ---------- */
 
+const lerCor = nome => getComputedStyle(document.documentElement).getPropertyValue(`--${nome}`).trim();
+
 window.wallpaperPropertyListener = {
     applyGeneralProperties(p) { if (p.fps) fps = p.fps; },
     applyUserProperties(p) {
-        if (p.sensibilidade) audio.ganho = p.sensibilidade.value / 10;
-        if (p.destaque) {
-            const rgb = p.destaque.value.split(' ').map(v => Math.round(v * 255));
-            document.documentElement.style.setProperty('--destaque', `rgb(${rgb})`);
-            window.aoMudarLayout?.();
+        // Na abertura chegam todas; uma sozinha é alguém mexendo no aplicativo, e aí ela vence o ajuste daqui.
+        const sozinha = Object.keys(p).length === 1, ajustes = layout?.ajustes;
+        let soltou = false;
+        for (const [nome, { value }] of Object.entries(p)) {
+            if (!nome.startsWith('cor_')) continue;
+            const cor = nome.slice(4);
+            doEngine.cores[cor] = hex(value.split(' ').map(v => v * 255));
+            // Ninguém mexeu nela no aplicativo: vale o padrão deste formato de tela.
+            if (doEngine.cores[cor] === corDoCss[cor]) delete doEngine.cores[cor];
+            if (sozinha && ajustes?.cores?.[cor]) soltou = delete ajustes.cores[cor];
         }
-        const lat = parseFloat(p.latitude?.value), lon = parseFloat(p.longitude?.value);
-        const mudou = (isFinite(lat) && lat !== local_clima.latitude) || (isFinite(lon) && lon !== local_clima.longitude);
-        if (isFinite(lat)) local_clima.latitude = lat;
-        if (isFinite(lon)) local_clima.longitude = lon;
-        if (mudou) { buscarClima(); pintarLua(new Date()); }
+        if (p.som_sensibilidade) {
+            doEngine.som = p.som_sensibilidade.value;
+            if (sozinha && ajustes?.som) soltou = delete ajustes.som;
+        }
+        if (soltou) salvarLayout();
+        aplicarAjustes();
+        for (const [tipo, def] of Object.entries(TIPOS)) if (def.propriedades) protegido(tipo, () => def.propriedades(p));
     },
 };
 
 /* ---------- Início ---------- */
 
-const DEMO_APPS = ['Unity', 'Unreal', 'SQL', 'VS Code', 'GitHub', 'Discord', 'Steam', 'OBS Studio', 'Notepad++', 'IntelliJ', 'Chrome', 'Epic Games']
-    .map(nome => ({ id: nome, nome, icone: null }));
+function cadaMinuto() {
+    emitir('minuto', new Date());
+    setTimeout(cadaMinuto, 60000 - (Date.now() % 60000) + 20);
+}
 
 function iniciar() {
-    for (const el of $$('.item[data-id]', palco)) {
-        elementos[el.dataset.id] = el;
-        const rotulo = criar('b', 'rotulo', TELA.nomes[el.dataset.id]);
-        el.append(rotulo);
-    }
-    palco.append(barra, ferramentas, guiaX, guiaY, painel, aviso);
-    elementos.barra = barra;
-    if (DEMO) cache = { versao: '', atalhos: DEMO_APPS };
-    migrarZonasAntigas();
+    layout = layoutSalvo ? completar(layoutSalvo) : layoutPadrao();
+    palco.append(ferramentas, alcaGiro, guiaX, guiaY, painel, aviso);
+    for (const [tipo, def] of Object.entries(TIPOS)) if (def.iniciar) protegido(tipo, def.iniciar);
     desenharTudo();
-    atualizarRelogio();
-    const clima = local.ler('wallpaper.clima');
-    if (clima && Date.now() - clima.quando < 6 * 36e5) pintarClima(clima.current);
-    buscarClima();
-    ligarMusica();
+    cadaMinuto();
     requestAnimationFrame(animar);
     if (!DEMO) manterSincronizado();
 }

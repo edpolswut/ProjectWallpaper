@@ -19,6 +19,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import recursos
 import shell_windows as shell
 
 PASTA = Path(os.environ.get("WALLPAPER_ATALHOS", "C:/WallpaperShortcuts"))
@@ -26,15 +27,23 @@ PORTA = int(os.environ.get("WALLPAPER_PORTA", "60001"))
 DADOS = PASTA / ".api"
 ICONES = DADOS / "icones"
 REMOVIDOS = DADOS / "removidos"
+IMAGENS = DADOS / "imagens"
+ICONES_ESCOLHIDOS = DADOS / "icones-escolhidos"
+TIPOS_IMAGEM = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+                ".gif": "image/gif", ".avif": "image/avif", ".bmp": "image/bmp", ".svg": "image/svg+xml"}
+MAX_IMAGEM = 60 * 2 ** 20
+MAX_ICONE_ORIGEM = 20 * 2 ** 20
 EXTENSOES = (".lnk", ".url")
 POR_PAGINA = 24
-TELAS = ("principal", "vertical")
+TELAS = re.compile(r"(principal|vertical)(-[2-4])?")  # formato do monitor e número do layout
 IGNORAR = re.compile(r"uninstall|desinstalar|unins\d|readme|leia-?me|release notes|website|documentation", re.I)
 
 log = logging.getLogger("wallpaper")
 trava_icones = threading.Lock()
 trava_atalhos = threading.Lock()
 trava_janela = threading.Lock()
+leitor = recursos.Leitor()
+destinos = {}  # caminho do .lnk -> (mtime, destino)
 
 
 class Erro(Exception):
@@ -52,10 +61,31 @@ def ler_atalhos():
     return {Path(e.name).stem: e for e in sorted(achados, key=lambda e: e.name.lower())}
 
 
-def versao_de(atalhos):
+def quebrado(atalho):
+    """True só quando há certeza: o disco está acessível e o programa não está mais lá."""
+    if not atalho.name.lower().endswith(".lnk"):
+        return False
+    mtime = atalho.stat().st_mtime_ns
+    if destinos.get(atalho.path, (None,))[0] != mtime:
+        try:
+            destinos[atalho.path] = (mtime, os.path.expandvars(shell.destino_do_atalho(str(Path(atalho.path)))))
+        except OSError as e:
+            log.warning("Não deu para ler o destino de %s: %s", atalho.name, e)
+            return False
+    destino = destinos[atalho.path][1]
+    unidade = os.path.splitdrive(destino)[0]
+    # Rede e discos desconectados ficam de fora: podem voltar, e consultar a rede pode travar.
+    if len(unidade) != 2 or "%" in destino or not os.path.exists(unidade + "\\"):
+        return False
+    return not os.path.exists(destino)
+
+
+def versao_de(atalhos, quebrados):
     resumo = hashlib.sha1()
     for id_, e in atalhos.items():
-        resumo.update(f"{id_}|{e.stat().st_mtime_ns}|{e.stat().st_size}\n".encode())
+        escolhido = icone_escolhido(id_)
+        marca = escolhido.stat().st_mtime_ns if escolhido.exists() else 0
+        resumo.update(f"{id_}|{e.stat().st_mtime_ns}|{e.stat().st_size}|{id_ in quebrados}|{marca}\n".encode())
     return resumo.hexdigest()[:16]
 
 
@@ -72,7 +102,7 @@ def icone(caminho):
             temporario = guardado.with_suffix(f".{threading.get_ident()}.tmp")
             temporario.write_bytes(png)
             os.replace(temporario, guardado)
-        return "data:image/png;base64," + base64.b64encode(png).decode()
+        return em_data_uri(png, "image/png")
     except OSError as e:
         log.warning("Sem ícone para %s: %s", caminho, e)
         return None
@@ -80,11 +110,28 @@ def icone(caminho):
 
 def listar(versao_conhecida=""):
     atalhos = ler_atalhos()
-    versao = versao_de(atalhos)
+    quebrados = {id_ for id_, e in atalhos.items() if quebrado(e)}
+    versao = versao_de(atalhos, quebrados)
     if versao == versao_conhecida:
         return {"versao": versao, "igual": True}
     return {"versao": versao, "igual": False, "atalhos": [
-        {"id": id_, "nome": nome_legivel(id_), "icone": icone(e.path)} for id_, e in atalhos.items()]}
+        {"id": id_, "nome": nome_legivel(id_), "quebrado": id_ in quebrados, **icone_do_atalho(id_, e.path)}
+        for id_, e in atalhos.items()]}
+
+
+def icone_escolhido(id_):
+    return ICONES_ESCOLHIDOS / f"{hashlib.sha1(id_.lower().encode()).hexdigest()[:20]}.png"
+
+
+def icone_do_atalho(id_, caminho):
+    try:
+        return {"icone": em_data_uri(icone_escolhido(id_).read_bytes(), "image/png"), "personalizado": True}
+    except FileNotFoundError:
+        return {"icone": icone(caminho), "personalizado": False}
+
+
+def em_data_uri(dados, tipo):
+    return f"data:{tipo};base64,{base64.b64encode(dados).decode()}"
 
 
 def nome_legivel(id_):
@@ -154,6 +201,7 @@ def cadastrar(arquivo):
         else:
             destino = destino_livre(arquivo.stem, ".lnk")
             shell.criar_atalho(str(destino), str(arquivo), str(arquivo.parent))
+        icone_escolhido(destino.stem).unlink(missing_ok=True)  # sobra de um atalho antigo de mesmo nome
     log.info("Cadastrado: %s", destino.name)
     return destino.stem
 
@@ -166,13 +214,87 @@ def cadastrar_disponivel(origem, cod):
     raise Erro(404, "Esse atalho não está mais disponível")
 
 
-def procurar():
+def escolher(*argumentos):
     if not trava_janela.acquire(blocking=False):
         raise Erro(409, "A janela de seleção já está aberta")
     try:
-        return {"ids": [cadastrar(c) for c in shell.escolher_arquivos()]}
+        return shell.escolher_arquivos(*argumentos)
     finally:
         trava_janela.release()
+
+
+def procurar():
+    return {"ids": [cadastrar(c) for c in escolher()]}
+
+
+# --- edição de um atalho -----------------------------------------------------
+
+def exigir_atalho(id_):
+    atalho = ler_atalhos().get(id_)
+    if not atalho:
+        raise Erro(404, "Atalho não encontrado")
+    return atalho
+
+
+def procurar_icone(id_):
+    """Devolve a figura escolhida; o wallpaper reduz e manda de volta em gravar_icone."""
+    exigir_atalho(id_)
+    imagens = ";".join(f"*{e}" for e in TIPOS_IMAGEM)
+    programas = "*.ico;*.exe;*.lnk;*.url"
+    escolha = escolher("Escolha o novo ícone", False,
+                       f"Imagens, ícones e programas\0{imagens};{programas}\0Todos os arquivos\0*.*\0")
+    if not escolha:
+        return {"imagem": None}
+    arquivo = Path(escolha[0])
+    tipo = TIPOS_IMAGEM.get(arquivo.suffix.lower())
+    if not tipo:
+        figura = icone(arquivo)
+        if not figura:
+            raise Erro(400, "Não consegui tirar um ícone desse arquivo")
+        return {"imagem": figura}
+    if arquivo.stat().st_size > MAX_ICONE_ORIGEM:
+        raise Erro(400, "A imagem do ícone passa de 20 MB")
+    return {"imagem": em_data_uri(arquivo.read_bytes(), tipo)}
+
+
+def gravar_icone(id_, png):
+    exigir_atalho(id_)
+    cabecalho, _, corpo = png.partition(",")
+    dados = base64.b64decode(corpo, validate=True)
+    if cabecalho != "data:image/png;base64" or not dados.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise Erro(400, "Ícone inválido")
+    destino = icone_escolhido(id_)
+    temporario = destino.with_suffix(f".{threading.get_ident()}.tmp")
+    temporario.write_bytes(dados)
+    os.replace(temporario, destino)
+    return {"ok": True}
+
+
+def restaurar_icone(id_):
+    exigir_atalho(id_)
+    icone_escolhido(id_).unlink(missing_ok=True)
+    return {"ok": True}
+
+
+def trocar_programa(id_):
+    """O atalho mantém nome, lugar e ícone escolhido; o arquivo antigo vai para os removidos."""
+    exigir_atalho(id_)
+    escolha = escolher(f"Escolha o programa de {nome_legivel(id_)}", False)
+    if not escolha:
+        return {"trocado": False}
+    arquivo = Path(escolha[0])
+    with trava_atalhos:
+        antigo = exigir_atalho(id_)
+        pronto = arquivo.suffix.lower() in EXTENSOES
+        novo = PASTA / f"{id_}{arquivo.suffix.lower() if pronto else '.lnk'}"
+        temporario = DADOS / f"novo-{threading.get_ident()}{novo.suffix}"
+        if pronto:
+            shutil.copy2(arquivo, temporario)
+        else:
+            shell.criar_atalho(str(temporario), str(arquivo), str(arquivo.parent))
+        os.replace(antigo.path, REMOVIDOS / antigo.name)
+        os.replace(temporario, novo)
+    return {"trocado": True}
 
 
 def remover(id_):
@@ -195,10 +317,47 @@ def restaurar(id_):
     raise Erro(404, "Esse atalho não está entre os removidos")
 
 
+# --- imagens -----------------------------------------------------------------
+
+def guardar_imagem(origem):
+    """Copia para a pasta da API: o original pode ser movido ou apagado sem afetar o wallpaper."""
+    origem = Path(origem)
+    if origem.suffix.lower() not in TIPOS_IMAGEM:
+        raise Erro(400, "Esse arquivo não é uma imagem compatível")
+    if origem.stat().st_size > MAX_IMAGEM:
+        raise Erro(400, "A imagem passa de 60 MB")
+    destino = IMAGENS / f"{secrets.token_hex(16)}{origem.suffix.lower()}"
+    shutil.copyfile(origem, destino)
+    return {"arquivo": destino.name, "uri": destino.resolve().as_uri()}
+
+
+def procurar_imagem():
+    padroes = ";".join(f"*{extensao}" for extensao in TIPOS_IMAGEM)
+    escolha = escolher("Escolha uma imagem para o wallpaper", False, f"Imagens\0{padroes}\0")
+    return guardar_imagem(escolha[0]) if escolha else {"arquivo": None}
+
+
+def ler_imagem(nome):
+    # Uma tag <img> não envia o token; o nome sorteado, impossível de adivinhar, faz esse papel.
+    if not re.fullmatch(r"[0-9a-f]{32}\.[a-z]+", nome) or not (IMAGENS / nome).is_file():
+        raise Erro(404, "Imagem não encontrada")
+    return TIPOS_IMAGEM[Path(nome).suffix], (IMAGENS / nome).read_bytes()
+
+
+def limpar_imagens():
+    """Apaga cópias que nenhuma tela usa há mais de uma semana."""
+    em_uso = "".join(layout.read_text(encoding="utf-8") for layout in DADOS.glob("layout-*.json"))
+    if not em_uso:
+        return  # sem os layouts não dá para saber o que está em uso
+    for imagem in IMAGENS.iterdir():
+        if imagem.name not in em_uso and time.time() - imagem.stat().st_mtime > 7 * 86400:
+            imagem.unlink()
+
+
 # --- layout ------------------------------------------------------------------
 
 def arquivo_layout(tela):
-    if tela not in TELAS:
+    if not TELAS.fullmatch(tela):
         raise Erro(404, "Tela desconhecida")
     return DADOS / f"layout-{tela}.json"
 
@@ -239,11 +398,13 @@ class Rotas(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def responder(self, codigo_http, dados=None):
-        corpo = b"" if dados is None else json.dumps(dados, ensure_ascii=False).encode()
+    def responder(self, codigo_http, dados=None, tipo="application/json; charset=utf-8"):
+        corpo = dados if isinstance(dados, bytes) else (
+            b"" if dados is None else json.dumps(dados, ensure_ascii=False).encode())
         self.send_response(codigo_http)
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", tipo)
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Length", str(len(corpo)))
         self.send_header("Cache-Control", "no-store")
         if self.command == "OPTIONS":
@@ -268,6 +429,9 @@ class Rotas(BaseHTTPRequestHandler):
             partes = [unquote(p) for p in url.path.strip("/").split("/")]
             if self.command == "GET" and partes == ["saude"]:
                 return self.responder(200, {"ok": True})
+            if self.command == "GET" and len(partes) == 2 and partes[0] == "imagens":
+                tipo, dados = ler_imagem(partes[1])
+                return self.responder(200, dados, tipo)
             # Sem isto, qualquer site aberto no navegador poderia abrir programas por esta porta.
             enviado = self.headers.get("X-Wallpaper-Token", "")
             if not secrets.compare_digest(enviado.encode(), self.token.encode()):
@@ -298,10 +462,25 @@ class Rotas(BaseHTTPRequestHandler):
                 return cadastrar_disponivel(corpo["origem"], corpo["codigo"])
             case ("POST", "atalhos", "procurar"):
                 return procurar()
+            case ("POST", "imagens", "procurar"):
+                return procurar_imagem()
+            case ("POST", "atalhos", id_, "icone"):
+                return procurar_icone(id_)
+            case ("PUT", "atalhos", id_, "icone"):
+                return gravar_icone(id_, corpo["png"])
+            case ("DELETE", "atalhos", id_, "icone"):
+                return restaurar_icone(id_)
+            case ("POST", "atalhos", id_, "programa"):
+                return trocar_programa(id_)
             case ("DELETE", "atalhos", id_):
                 return remover(id_)
             case ("POST", "removidos", id_):
                 return restaurar(id_)
+            case ("GET", "recursos"):
+                return {**leitor.ler(), "pcie": leitor.pcie()} if "pcie" in query else leitor.ler()
+            case ("POST", "midia", acao) if acao in shell.TECLAS_MIDIA:
+                shell.tecla_midia(acao)
+                return {"ok": True}
             case ("GET", "layout", tela):
                 return ler_layout(tela)
             case ("PUT", "layout", tela):
@@ -327,19 +506,20 @@ def ler_token():
     return arquivo.read_text(encoding="ascii").strip()
 
 
-def aquecer_icones():
+def preparar():
     shell.iniciar_com()
     try:
         listar()
+        limpar_imagens()
     except OSError:
-        log.exception("Falha ao preparar os ícones")
+        log.exception("Falha ao preparar os ícones e imagens")
     finally:
         shell.encerrar_com()
 
 
 def main():
     inicio = time.perf_counter()
-    for pasta in (PASTA, DADOS, ICONES, REMOVIDOS):
+    for pasta in (PASTA, DADOS, ICONES, REMOVIDOS, IMAGENS, ICONES_ESCOLHIDOS):
         pasta.mkdir(parents=True, exist_ok=True)
     registro = RotatingFileHandler(DADOS / "api.log", maxBytes=200_000, backupCount=1, encoding="utf-8")
     logging.basicConfig(level=logging.INFO, handlers=[registro], format="%(asctime)s %(levelname)s %(message)s")
@@ -350,7 +530,7 @@ def main():
         log.error("Porta %s ocupada, encerrando: %s", PORTA, e)
         return 1
     log.info("API pronta em %.0f ms", (time.perf_counter() - inicio) * 1000)
-    threading.Thread(target=aquecer_icones, daemon=True).start()
+    threading.Thread(target=preparar, daemon=True).start()
     servidor.serve_forever()
     return 0
 
