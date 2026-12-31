@@ -440,10 +440,28 @@ function alternarEdicao() {
 
 const limitar = (v, min, max) => Math.round(Math.min(max, Math.max(min, v)) * 100) / 100;
 
+/* Número que também é um botão: clicar deixa digitar. O valor guardado em d[chave] é o digitado dividido por "partes". */
+function botaoNumero(d, alterar, { chave, min, max, partes = 1, antes = '', depois = '', titulo }) {
+    const inicial = d[chave], mostrar = v => String(Math.round(v * partes)), atual = mostrar(inicial);
+    const b = criar('button', 'numero', atual);
+    Object.assign(b.dataset, { antes, depois });
+    b.title = titulo;
+    b.addEventListener('click', () => escrever(b, { texto: atual, limite: 6, aoFim(novo, como) {
+        const n = Math.round(parseFloat(novo.replace(',', '.'))) / partes;
+        b.textContent = atual;
+        // Se o valor mudou de outro jeito enquanto se digitava, vale o mais novo.
+        if (como === 'esc' || novo === atual || dadosDe(d.id)?.[chave] !== inicial) return;
+        if (!Number.isFinite(n)) return avisar(`Digite só o número, por exemplo ${atual}`);
+        if (n < min || n > max) avisar(`O valor vai de ${mostrar(min)} a ${mostrar(max)}`);
+        alterar(x => { x[chave] = limitar(n, min, max); });
+    } }));
+    return b;
+}
+
 /* Botões de menos e mais colunas, para componentes em grade. */
 function ferramentasDeColunas(d, max, alterar) {
     const passo = n => () => alterar(x => { x.cols = limitar(x.cols + n, 1, max); });
-    return [botao('estreitar', '', passo(-1)), criar('output', '', `${d.cols} col.`), botao('alargar', '', passo(1))];
+    return [botao('estreitar', '', passo(-1)), botaoNumero(d, alterar, { chave: 'cols', min: 1, max, depois: '\u00a0col.', titulo: 'Digitar as colunas' }), botao('alargar', '', passo(1))];
 }
 
 /* ---------- Giro ---------- */
@@ -460,23 +478,6 @@ function botaoAngulo(d, alterar) {
     b.title = 'Endireitar';
     b.disabled = !angulo(d.r);
     b.addEventListener('click', () => alterar(x => { x.r = 0; }));
-    return b;
-}
-
-/* A porcentagem também é um botão: clicar deixa digitar o tamanho. */
-function botaoTamanho(d, alterar) {
-    const antes = d.s, atual = String(Math.round(antes * 100)), [min, max] = TIPOS[d.tipo].escala;
-    const b = criar('button', 'porcentagem', atual);
-    b.title = 'Digitar o tamanho';
-    b.addEventListener('click', () => escrever(b, { texto: atual, limite: 6, aoFim(novo, como) {
-        const n = parseFloat(novo.replace(',', '.'));
-        b.textContent = atual;
-        // Se o tamanho mudou de outro jeito enquanto se digitava, vale o mais novo.
-        if (como === 'esc' || novo === atual || dadosDe(d.id)?.s !== antes) return;
-        if (!Number.isFinite(n)) return avisar('Digite só o número, por exemplo 85');
-        if (n < min * 100 || n > max * 100) avisar(`O tamanho vai de ${Math.round(min * 100)}% a ${Math.round(max * 100)}%`);
-        alterar(x => { x.s = limitar(n / 100, min, max); });
-    } }));
     return b;
 }
 
@@ -545,7 +546,7 @@ function pintarSelecao() {
     el.classList.add('selecionado');
     ferramentas.replaceChildren(
         ...(def.cheio ? [] : [
-            botao('menos', '', tamanho(-1)), botaoTamanho(d, alterar), botao('mais', '', tamanho(1)),
+            botao('menos', '', tamanho(-1)), botaoNumero(d, alterar, { chave: 's', min: def.escala[0], max: def.escala[1], partes: 100, depois: '%', titulo: 'Digitar o tamanho' }), botao('mais', '', tamanho(1)),
             botao('girar_volta', '', girarPasso(-1)),
             botaoAngulo(d, alterar),
             botao('girar', '', girarPasso(1)),

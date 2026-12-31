@@ -28,6 +28,6 @@ body:not(.editando) .notas { cursor: text; }`,
     },
     ferramentas(d, alterar) {
         const passo = n => () => alterar(x => { x.largura = limitar(x.largura + n, 10, 80); });
-        return [botao('estreitar', '', passo(-2)), criar('output', '', 'Largura'), botao('alargar', '', passo(2))];
+        return [botao('estreitar', '', passo(-2)), botaoNumero(d, alterar, { chave: 'largura', min: 10, max: 80, antes: 'Largura\u00a0', titulo: 'Digitar a largura' }), botao('alargar', '', passo(2))];
     },
 });
