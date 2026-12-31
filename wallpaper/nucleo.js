@@ -519,13 +519,16 @@ function pintarSelecao() {
     if (!mostra) return;
     const d = dadosDe(id), def = TIPOS[d.tipo];
     const alterar = acao => mudar(() => acao(dadosDe(id)));
-    const tamanho = n => () => alterar(x => { x.s = limitar(x.s + n, ...def.escala); });
+    const tamanho = n => () => alterar(x => {   // de 5 em 5%, sempre parando em múltiplo de 5
+        const v = x.s * 20;
+        x.s = limitar((n > 0 ? Math.floor(v + .01) + 1 : Math.ceil(v - .01) - 1) / 20, ...def.escala);
+    });
     // Vai para o próximo múltiplo de 15°, mesmo saindo de um ângulo solto.
     const girarPasso = lado => () => alterar(x => { x.r = angulo((lado > 0 ? Math.floor(x.r / 15 + 1) : Math.ceil(x.r / 15 - 1)) * 15); });
     el.classList.add('selecionado');
     ferramentas.replaceChildren(
         ...(def.cheio ? [] : [
-            botao('menos', '', tamanho(-.1)), criar('output', '', `${Math.round(d.s * 100)}%`), botao('mais', '', tamanho(.1)),
+            botao('menos', '', tamanho(-1)), criar('output', '', `${Math.round(d.s * 100)}%`), botao('mais', '', tamanho(1)),
             botao('girar_volta', '', girarPasso(-1)),
             botaoAngulo(d, alterar),
             botao('girar', '', girarPasso(1)),
