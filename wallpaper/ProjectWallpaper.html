@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <title>ProjectWallpaper</title>
+    <link rel="stylesheet" href="base.css">
+    <style>
+        /* O plano claro começa no eixo do visualizador e gira junto com ele. */
+        .visual { z-index: 0; width: 180px; height: 48px; display: grid; place-items: center; }
+        .plano { position: absolute; left: 50%; top: 50%; width: 7000px; height: 5000px; margin-left: -3500px; background: var(--plano); pointer-events: none; }
+        .visual canvas { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+        #palco > .visual { pointer-events: none; }
+        .editando #palco > .visual { pointer-events: auto; }
+        .editando .visual .rotulo { display: block; position: relative; padding: 10px 18px; border-radius: 12px; background: var(--nevoa); color: var(--noite); }
+        .editando .visual { outline: 0; }
+        .editando .visual.selecionado .rotulo { background: var(--destaque); }
+    </style>
+</head>
+<body>
+    <div id="palco">
+        <div class="item visual" data-id="visual"><div class="plano"></div><canvas id="barras"></canvas></div>
+
+        <div class="item relogio" data-id="relogio">
+            <div class="hora"><span id="hora">00</span><span id="minuto">00</span></div>
+            <div id="data"></div>
+        </div>
+        <div class="item linha" data-id="clima">
+            <div class="figura" id="clima-icone"></div>
+            <div id="clima-temp">--°</div>
+            <div><strong id="clima-nome">Buscando o clima</strong><small id="clima-extra"></small></div>
+        </div>
+        <div class="item linha lua" data-id="lua">
+            <div class="figura"><svg viewBox="-10 -10 20 20"><circle r="10"/><path id="lua-luz"/></svg></div>
+            <div><strong id="lua-nome"></strong><small id="lua-luzpct"></small></div>
+        </div>
+        <div class="item linha musica" data-id="musica" id="musica">
+            <div class="figura" id="musica-capa"></div>
+            <div class="textos"><strong id="musica-titulo"></strong><small id="musica-artista"></small><div class="trilho"><div id="musica-tempo"></div></div></div>
+        </div>
+    </div>
+
+    <script>
+        window.TELA = {
+            id: 'principal', largura: 2560, altura: 1440, margem: 80, mostraTodos: true,
+            nomes: { relogio: 'Relógio', clima: 'Clima', lua: 'Lua', musica: 'Música', visual: 'Visualizador', barra: 'Barra' },
+            docaNova: { id: 'doca-nova', x: 1080, y: 640, s: 1, r: 0, cols: 4, apps: [] },
+            padrao: {
+                colorido: false,
+                itens: {
+                    relogio: { x: 80, y: 88, s: 1.6 },
+                    clima: { x: 80, y: 552, s: 1.25 },
+                    lua: { x: 640, y: 552, s: 1.25 },
+                    musica: { x: 1920, y: 1250, s: 1.25 },
+                    visual: { x: 1651, y: 955, s: 1, r: 315 },
+                    barra: { x: 2230, y: 72, s: 1 },
+                },
+                docas: [{ id: 'doca-1', x: 80, y: 720, s: 1.2, r: 0, cols: 8, apps: [] }],
+            },
+            // Posições das zonas da versão de 1080p, convertidas para QHD.
+            zonasAntigas: [
+                { id: 'zone-bot-left', x: 80, y: 720, s: 1.2, r: 0, cols: 6 },
+                { id: 'zone-top-left', x: 960, y: 88, s: 1.2, r: 0, cols: 6 },
+                { id: 'zone-top-right', x: 1650, y: 550, s: 1, r: 315, cols: 8 },
+                { id: 'zone-bot-right', x: 1610, y: 920, s: 1, r: 315, cols: 8 },
+            ],
+        };
+    </script>
+    <script src="config.local.js"></script>
+    <script src="nucleo.js"></script>
+    <script>
+        const tela = $('#barras'), ctx = tela.getContext('2d');
+        const N = 64, PASSO = 46, LARGURA = 22, ALTURA = 460;
+        tela.width = N * PASSO;
+        tela.height = ALTURA * 2;
+        const picos = new Float32Array(N * 2);
+        let cor, destaque, parado = false;
+
+        window.aoMudarLayout = () => {
+            const estilo = getComputedStyle(document.documentElement);
+            destaque = estilo.getPropertyValue('--destaque').trim();
+            cor = ctx.createLinearGradient(0, 0, tela.width, 0);
+            cor.addColorStop(0, '#f6fafa');
+            cor.addColorStop(.45, '#a9bcc1');
+            cor.addColorStop(1, '#5d7a84');
+            parado = false;
+            tela.style.width = `${tela.width * layout.itens.visual.s}px`;
+        };
+
+        // Espectro espelhado no eixo: canal esquerdo para cima, direito para baixo.
+        window.desenharQuadro = dt => {
+            const mudo = audio.volume < .0005;
+            if (mudo && parado) return;
+            ctx.clearRect(0, 0, tela.width, tela.height);
+            ctx.fillStyle = cor;
+            ctx.beginPath();
+            for (let i = 0; i < N; i++) {
+                const x = i * PASSO + (PASSO - LARGURA) / 2;
+                const cima = LARGURA / 2 + audio.esq[i] * (ALTURA - 60), baixo = LARGURA / 2 + audio.dir[i] * (ALTURA - 60);
+                ctx.roundRect(x, ALTURA - cima, LARGURA, cima + baixo, LARGURA / 2);
+            }
+            ctx.fill();
+            ctx.fillStyle = destaque;
+            let algumPico = false;
+            for (let i = 0; i < N * 2; i++) {
+                const n = i % N, acima = i < N, valor = (acima ? audio.esq : audio.dir)[n];
+                picos[i] = Math.max(valor, picos[i] - dt * .00045);
+                if (picos[i] < .04) continue;
+                algumPico = true;
+                const d = LARGURA / 2 + picos[i] * (ALTURA - 60) + 12;
+                ctx.fillRect(n * PASSO + (PASSO - LARGURA) / 2 + 3, ALTURA + (acima ? -d - 4 : d), LARGURA - 6, 4);
+            }
+            parado = mudo && !algumPico;
+        };
+        iniciar();
+    </script>
+</body>
+</html>

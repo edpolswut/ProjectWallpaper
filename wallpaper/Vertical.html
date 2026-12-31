@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <title>ProjectWallpaper vertical</title>
+    <link rel="stylesheet" href="base.css">
+    <style>
+        body { background: var(--plano); }
+        #linhas { position: absolute; left: 0; top: 0; }
+        .hora { font-size: 28.5em; }
+        #data { font-size: 2.4em; margin-top: .9em; }
+        .gato { z-index: 1; width: 67.5em; height: 67.5em; }
+        .gato img { position: absolute; will-change: transform; }
+        /* A imagem é quase toda vazia: só o desenho pode ser arrastado. */
+        #palco > .gato { pointer-events: none; }
+        .editando .gato img { pointer-events: auto; }
+        .painel { width: 960px; }
+        .editando .barra { bottom: 160px; }
+    </style>
+</head>
+<body>
+    <div id="palco">
+        <canvas id="linhas" width="1080" height="1920"></canvas>
+        <div class="item gato" data-id="gato"></div>
+
+        <div class="item relogio" data-id="relogio">
+            <div class="hora"><span id="hora">00</span><span id="minuto">00</span></div>
+            <div id="data"></div>
+        </div>
+        <div class="item linha" data-id="clima">
+            <div class="figura" id="clima-icone"></div>
+            <div id="clima-temp">--°</div>
+            <div><strong id="clima-nome">Buscando o clima</strong><small id="clima-extra"></small></div>
+        </div>
+        <div class="item linha lua" data-id="lua">
+            <div class="figura"><svg viewBox="-10 -10 20 20"><circle r="10"/><path id="lua-luz"/></svg></div>
+            <div><strong id="lua-nome"></strong><small id="lua-luzpct"></small></div>
+        </div>
+        <div class="item linha musica" data-id="musica" id="musica">
+            <div class="figura" id="musica-capa"></div>
+            <div class="textos"><strong id="musica-titulo"></strong><small id="musica-artista"></small><div class="trilho"><div id="musica-tempo"></div></div></div>
+        </div>
+    </div>
+
+    <script>
+        window.TELA = {
+            id: 'vertical', largura: 1080, altura: 1920, margem: 64, mostraTodos: false,
+            nomes: { relogio: 'Relógio', clima: 'Clima', lua: 'Lua', musica: 'Música', gato: 'Gato', barra: 'Barra' },
+            docaNova: { id: 'doca-1', x: 560, y: 1440, s: 1, r: 0, cols: 5, apps: [] },
+            padrao: {
+                colorido: false,
+                itens: {
+                    relogio: { x: 64, y: 88, s: 1 },
+                    clima: { x: 64, y: 1776, s: 1 },
+                    lua: { x: 720, y: 1776, s: 1 },
+                    musica: { x: 560, y: 1580, s: 1 },
+                    gato: { x: 0, y: 400, s: 1.15 },
+                    barra: { x: 752, y: 1690, s: 1 },
+                },
+                docas: [],
+            },
+        };
+    </script>
+    <script src="config.local.js"></script>
+    <script src="gato/camadas.js"></script>
+    <script src="nucleo.js"></script>
+    <script>
+        const caixa = $('.gato'), tela = $('#linhas'), ctx = tela.getContext('2d');
+        const camadas = (window.CAMADAS_GATO || []).map((c, i) => {
+            const img = criar('img');
+            img.src = `gato/${c.nome}.webp`;
+            img.draggable = false;
+            Object.assign(img.style, { left: `${c.x * 100}%`, top: `${c.y * 100}%`, width: `${c.w * 100}%` });
+            if (c.nome === 'corrente') img.style.transformOrigin = '0 100%';
+            caixa.append(img);
+            // Cada elo se afasta do ponto onde a corrente arrebentou.
+            const dx = c.x + c.w / 2 - .27, dy = c.y + c.h / 2 - .71, d = Math.hypot(dx, dy) || 1;
+            return { img, nome: c.nome, dx: dx / d, dy: dy / d, fase: i * 1.7 };
+        });
+
+        // Linhas de velocidade: o gato cai, então elas sobem. Cada uma responde a uma faixa do som.
+        const sorte = n => { const v = Math.sin(n * 127.1) * 43758.5453; return v - Math.floor(v); };
+        const linhas = Array.from({ length: 54 }, (_, i) => ({
+            x: 12 + i * 19.9, y: sorte(i) * 1920, perto: .35 + sorte(i + 99) * .65,
+            banda: Math.floor(sorte(i + 7) * 40), canal: i < 27 ? 'esq' : 'dir',
+        }));
+        let sobra = 0;
+
+        window.desenharQuadro = (dt, agora) => {
+            // Sem som o movimento é lento: 30 quadros por segundo bastam.
+            sobra += dt;
+            if (audio.volume < .0005 && sobra < 31) return;
+            dt = sobra;
+            sobra = 0;
+            ctx.clearRect(0, 0, 1080, 1920);
+            ctx.fillStyle = '#cfdadc';
+            for (const l of linhas) {
+                const forca = audio[l.canal][l.banda];
+                const comprimento = 70 * l.perto + forca * 620;
+                l.y -= dt * (.07 + audio.volume * 2.4) * l.perto;
+                if (l.y + comprimento < 0) l.y = 1920 + sorte(agora + l.x) * 300;
+                ctx.globalAlpha = Math.min(.75, .1 * l.perto + forca * .8);
+                const w = 1.5 + l.perto * 2 + forca * 4;
+                ctx.beginPath();
+                ctx.roundRect(l.x - w / 2, l.y, w, comprimento, w / 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+
+            const t = agora / 1000, g = audio.grave;
+            for (const c of camadas) {
+                const onda = Math.sin(t * .7 + c.fase);
+                c.img.style.transform =
+                    c.nome === 'gato' ? `translateY(${Math.sin(t * .6) * 14 - g * 16}px) rotate(${Math.sin(t * .43) * 1.6}deg)`
+                    : c.nome === 'corrente' ? `rotate(${Math.sin(t * .5) * 1.5 - g * 3}deg)`
+                    : `translate(${c.dx * g * 46 + onda * 5}px, ${c.dy * g * 46 + Math.cos(t * .8 + c.fase) * 7}px) rotate(${onda * 9 + g * 24 * c.dx}deg)`;
+            }
+        };
+        iniciar();
+    </script>
+</body>
+</html>

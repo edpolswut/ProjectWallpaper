@@ -1,0 +1,43 @@
+{
+  "file": "ProjectWallpaper.html",
+  "general": {
+    "properties": {
+      "schemecolor": {
+        "order": 0,
+        "text": "ui_browse_properties_scheme_color",
+        "type": "color",
+        "value": "0.05 0.09 0.106"
+      },
+      "destaque": {
+        "order": 1,
+        "text": "Cor de destaque",
+        "type": "color",
+        "value": "1 0.416 0.302"
+      },
+      "sensibilidade": {
+        "order": 2,
+        "text": "Sensibilidade do som",
+        "type": "slider",
+        "min": 5,
+        "max": 50,
+        "value": 18
+      },
+      "latitude": {
+        "order": 3,
+        "text": "Latitude (clima)",
+        "type": "textinput",
+        "value": "-25.4284"
+      },
+      "longitude": {
+        "order": 4,
+        "text": "Longitude (clima)",
+        "type": "textinput",
+        "value": "-49.2733"
+      }
+    },
+    "supportsaudioprocessing": true
+  },
+  "title": "ProjectWallpaper",
+  "type": "web",
+  "version": 1
+}
