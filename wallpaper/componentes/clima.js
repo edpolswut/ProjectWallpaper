@@ -116,8 +116,8 @@ componente('clima', {
         };
         return { clima: pintar, atualizar: pintar };
     },
-    ferramentas: (d, alterar) => [botao('editar', 'Dados', () => abrirEscolha('Dados do clima',
+    ferramentas: (d, alterar) => [botao('editar', 'Dados', () => alternarPainel('Dados do clima', () => abrirEscolha('Dados do clima',
         Object.entries(DADOS_CLIMA).map(([id, [nome]]) => ({ id, nome, valor: textoClima(id).replace(/^.*? (?=[\d-])/, '') })),
-        () => dadosDe(d.id).dados, id => alterar(x => { x.dados = comOuSem(x.dados, id); })), 'largo')],
+        () => dadosDe(d.id).dados, id => alterar(x => { x.dados = comOuSem(x.dados, id); }))), 'largo')],
     propriedades(p) { if (p.cidade) definirCidade(p.cidade.value); },
 });

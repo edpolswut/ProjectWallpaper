@@ -85,7 +85,7 @@ componente('musica', {
         const relogio = setInterval(pintarTempo, 1000);
         return { midia: pintar, atualizar: pintar, tempo: pintarTempo, desmontar: () => clearInterval(relogio) };
     },
-    ferramentas: (d, alterar) => [botao('editar', 'Dados', () => abrirEscolha('Dados da música',
+    ferramentas: (d, alterar) => [botao('editar', 'Dados', () => alternarPainel('Dados da música', () => abrirEscolha('Dados da música',
         Object.entries(DADOS_MUSICA).map(([id, [nome, ler]]) => ({ id, nome, valor: ler() })),
-        () => dadosDe(d.id).dados, id => alterar(x => { x.dados = comOuSem(x.dados, id); })), 'largo')],
+        () => dadosDe(d.id).dados, id => alterar(x => { x.dados = comOuSem(x.dados, id); }))), 'largo')],
 });

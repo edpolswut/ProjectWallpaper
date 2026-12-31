@@ -7,6 +7,8 @@ import threading
 import time
 from ctypes import byref, c_size_t, c_uint, c_ulonglong, c_void_p, wintypes
 
+import sensores
+
 kernel32 = ctypes.WinDLL("kernel32")
 INTERVALO = .8  # as duas telas perguntam: respostas próximas reaproveitam a mesma leitura
 
@@ -144,7 +146,7 @@ class Leitor:
             if self.ultimo is None or time.monotonic() - self.quando > INTERVALO:
                 ram = MEMORYSTATUSEX(tamanho=ctypes.sizeof(MEMORYSTATUSEX))
                 kernel32.GlobalMemoryStatusEx(byref(ram))
-                self.ultimo = {"cpu": self.cpu(), "gpu": self.gpu(),
+                self.ultimo = {"cpu": self.cpu(), "cpu_graus": sensores.cpu(), "gpu": self.gpu(),
                                "ram": {"uso": ram.uso, "usada": ram.total - ram.livre, "total": ram.total},
                                "paginacao": {"usada": ram.pagina_total - ram.pagina_livre, "total": ram.pagina_total},
                                "sistema": self.sistema(), "discos": self.discos(), "bateria": self.bateria()}

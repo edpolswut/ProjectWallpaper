@@ -12,6 +12,7 @@ const transferencia = campo => r => se(r.pcie?.[campo], v => [null, Math.round(v
    alerta: muda de cor ao passar do limite das propriedades. */
 const MEDIDORES = {
     cpu: { nome: 'CPU', alerta: true, ler: (r, outros) => [r.cpu, r.cpu, '%', outros.includes('memoria') ? '' : `RAM ${r.ram.uso}%`] },
+    cpu_graus: { nome: 'Temp. CPU', opcao: 'Temperatura da CPU', falta: 'Temperatura da CPU (abra o HWiNFO)', alerta: true, ler: r => se(r.cpu_graus, v => [v, v, '°', 'CPU']) },
     memoria: { nome: 'Memória', alerta: true, ler: r => [r.ram.uso, r.ram.uso, '%', `${Math.round(gb(r.ram.usada))} de ${Math.round(gb(r.ram.total))} GB`] },
     paginacao: { nome: 'Virtual', opcao: 'Memória virtual', alerta: true, ler: r => { const v = Math.round(parte(r.paginacao.usada, r.paginacao.total)); return [v, v, '%', `${Math.round(gb(r.paginacao.usada))} de ${Math.round(gb(r.paginacao.total))} GB`]; } },
     gpu: { nome: 'GPU', alerta: true, ler: (r, outros) => r.gpu && [r.gpu.uso, r.gpu.uso, '%', outros.includes('temperatura') ? '' : `${r.gpu.graus}°`] },
@@ -74,8 +75,8 @@ async function escolherMedidores(d, alterar) {
     medicao.tudo = false;
     const r = medicao.ultima, ids = [...Object.keys(MEDIDORES), ...Object.keys(r?.discos || {}).map(letra => `disco_${letra}`)];
     const opcoes = ids.map(id => ({ id, m: medidor(id), v: r && medidor(id).ler(r, []) }))
-        .filter(o => !r || o.v || dadosDe(d.id).medidores.includes(o.id))
-        .map(({ id, m, v }) => ({ id, nome: m.opcao || m.nome, valor: v && v[1] + v[2] }));
+        .filter(o => !r || o.v || o.m.falta || dadosDe(d.id).medidores.includes(o.id))
+        .map(({ id, m, v }) => ({ id, nome: r && !v && m.falta || m.opcao || m.nome, valor: v && v[1] + v[2] }));
     abrirEscolha('Escolher medidores', opcoes, () => dadosDe(d.id).medidores,
         id => alterar(x => definirMedidores(x, comOuSem(x.medidores, id))));
 }
@@ -140,7 +141,7 @@ componente('medidores', {
             const r = medicao.ultima, { medidores } = dadosDe(id);
             for (const peca of $$('[data-peca]', el)) {
                 const m = medidor(peca.dataset.peca), valor = r && m.ler(r, medidores);
-                peca.classList.toggle('sumido', !!r && !valor);
+                peca.classList.toggle('sumido', !!r && !valor && !m.falta);
                 peca.classList.toggle('alto', !!(valor && m.alerta && valor[0] >= medicao.alerta));
                 peca.classList.toggle('longo', !!valor && String(valor[1]).length > 3);
                 $('.numero', peca).textContent = valor ? valor[1] : '--';
@@ -165,7 +166,7 @@ componente('medidores', {
             const nomes = Object.keys(FORMATOS);
             x.formato = nomes[(nomes.indexOf(x.formato) + 1) % nomes.length];
         }), 'largo'),
-        botao('editar', 'Medidores', () => escolherMedidores(d, alterar), 'largo'),
+        botao('editar', 'Medidores', () => alternarPainel('Escolher medidores', () => escolherMedidores(d, alterar)), 'largo'),
         ...ferramentasDeColunas(d, Math.max(1, d.medidores.length), alterar),
     ],
     adicionar: () => adicionar('medidores', { formato: 'redondo', cols: 3, medidores: ['cpu', 'memoria', 'gpu'] }),

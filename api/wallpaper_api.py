@@ -19,8 +19,10 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import digitacao
 import recursos
 import shell_windows as shell
+import volume
 
 PASTA = Path(os.environ.get("WALLPAPER_ATALHOS", "C:/WallpaperShortcuts"))
 PORTA = int(os.environ.get("WALLPAPER_PORTA", "60001"))
@@ -29,12 +31,14 @@ ICONES = DADOS / "icones"
 REMOVIDOS = DADOS / "removidos"
 IMAGENS = DADOS / "imagens"
 ICONES_ESCOLHIDOS = DADOS / "icones-escolhidos"
+NOMES = DADOS / "nomes.json"
 TIPOS_IMAGEM = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
                 ".gif": "image/gif", ".avif": "image/avif", ".bmp": "image/bmp", ".svg": "image/svg+xml"}
 MAX_IMAGEM = 60 * 2 ** 20
 MAX_ICONE_ORIGEM = 20 * 2 ** 20
 EXTENSOES = (".lnk", ".url")
 POR_PAGINA = 24
+MAX_TEXTO = 10_000
 TELAS = re.compile(r"(principal|vertical)(-[2-4])?")  # formato do monitor e número do layout
 IGNORAR = re.compile(r"uninstall|desinstalar|unins\d|readme|leia-?me|release notes|website|documentation", re.I)
 
@@ -42,6 +46,7 @@ log = logging.getLogger("wallpaper")
 trava_icones = threading.Lock()
 trava_atalhos = threading.Lock()
 trava_janela = threading.Lock()
+trava_nomes = threading.Lock()
 leitor = recursos.Leitor()
 destinos = {}  # caminho do .lnk -> (mtime, destino)
 
@@ -81,11 +86,11 @@ def quebrado(atalho):
 
 
 def versao_de(atalhos, quebrados):
-    resumo = hashlib.sha1()
+    resumo, nomes = hashlib.sha1(), ler_nomes()
     for id_, e in atalhos.items():
         escolhido = icone_escolhido(id_)
         marca = escolhido.stat().st_mtime_ns if escolhido.exists() else 0
-        resumo.update(f"{id_}|{e.stat().st_mtime_ns}|{e.stat().st_size}|{id_ in quebrados}|{marca}\n".encode())
+        resumo.update(f"{id_}|{e.stat().st_mtime_ns}|{e.stat().st_size}|{id_ in quebrados}|{marca}|{nomes.get(id_, '')}\n".encode())
     return resumo.hexdigest()[:16]
 
 
@@ -114,9 +119,29 @@ def listar(versao_conhecida=""):
     versao = versao_de(atalhos, quebrados)
     if versao == versao_conhecida:
         return {"versao": versao, "igual": True}
+    nomes = ler_nomes()
     return {"versao": versao, "igual": False, "atalhos": [
-        {"id": id_, "nome": nome_legivel(id_), "quebrado": id_ in quebrados, **icone_do_atalho(id_, e.path)}
+        {"id": id_, "nome": nomes.get(id_) or nome_legivel(id_), "original": nome_legivel(id_), "quebrado": id_ in quebrados, **icone_do_atalho(id_, e.path)}
         for id_, e in atalhos.items()]}
+
+
+def ler_nomes():
+    try:
+        return json.loads(NOMES.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def gravar_nome(id_, nome):
+    """Só o nome mostrado: o arquivo do atalho continua o mesmo. Vazio volta ao original."""
+    with trava_nomes:
+        nomes = ler_nomes()
+        nomes.pop(id_, None)
+        if nome and nome != nome_legivel(id_):
+            nomes[id_] = nome
+        temporario = NOMES.with_suffix(".tmp")
+        temporario.write_text(json.dumps(nomes, ensure_ascii=False), encoding="utf-8")
+        os.replace(temporario, NOMES)
 
 
 def icone_escolhido(id_):
@@ -146,7 +171,7 @@ def abrir(id_):
         os.startfile(str(Path(atalho.path)))
     except OSError as e:
         log.error("Falha ao abrir %s: %s", id_, e)
-        raise Erro(500, f"O Windows não conseguiu abrir {nome_legivel(id_)}") from e
+        raise Erro(500, f"O Windows não conseguiu abrir {ler_nomes().get(id_) or nome_legivel(id_)}") from e
     return {"ok": True}
 
 
@@ -201,7 +226,9 @@ def cadastrar(arquivo):
         else:
             destino = destino_livre(arquivo.stem, ".lnk")
             shell.criar_atalho(str(destino), str(arquivo), str(arquivo.parent))
-        icone_escolhido(destino.stem).unlink(missing_ok=True)  # sobra de um atalho antigo de mesmo nome
+        icone_escolhido(destino.stem).unlink(missing_ok=True)  # sobras de um atalho antigo de mesmo nome
+        if destino.stem in ler_nomes():
+            gravar_nome(destino.stem, "")
     log.info("Cadastrado: %s", destino.name)
     return destino.stem
 
@@ -234,6 +261,14 @@ def exigir_atalho(id_):
     if not atalho:
         raise Erro(404, "Atalho não encontrado")
     return atalho
+
+
+def renomear(id_, nome):
+    exigir_atalho(id_)
+    if not isinstance(nome, str) or len(nome) > 200:
+        raise Erro(400, "Nome inválido")
+    gravar_nome(id_, " ".join(nome.split()))
+    return {"ok": True}
 
 
 def procurar_icone(id_):
@@ -315,6 +350,50 @@ def restaurar(id_):
                 os.replace(arquivo, destino)
                 return {"ids": [destino.stem]}
     raise Erro(404, "Esse atalho não está entre os removidos")
+
+
+# --- digitação ---------------------------------------------------------------
+
+def _posicoes(corpo):
+    inicio, fim = int(corpo["inicio"]), int(corpo["fim"])
+    if not 0 <= inicio <= fim <= MAX_TEXTO:
+        raise Erro(400, "Posição inválida")
+    return inicio, fim
+
+
+def comecar_digitacao(corpo):
+    texto, limite = corpo["texto"], int(corpo["limite"])
+    if not isinstance(texto, str) or not 0 < limite <= MAX_TEXTO or len(texto) > MAX_TEXTO:
+        raise Erro(400, "Texto inválido")
+    return digitacao.abrir(texto, bool(corpo.get("varias_linhas")), limite, *_posicoes(corpo)).ler(-1)
+
+
+def exigir_edicao(id_):
+    edicao = digitacao.achar(id_)
+    if not edicao:
+        raise Erro(404, "Essa edição já terminou")
+    return edicao
+
+
+# --- volume -----------------------------------------------------------------
+
+def ler_volume():
+    som = volume.ler()
+    for app in som["apps"]:
+        caminho = app.pop("caminho")
+        app["icone"] = icone(caminho) if caminho else None
+    return som
+
+
+def mudar_volume(id_, corpo):
+    nivel, mudo = corpo.get("volume"), corpo.get("mudo")
+    if nivel is not None and (isinstance(nivel, bool) or not isinstance(nivel, (int, float)) or not 0 <= nivel <= 100):
+        raise Erro(400, "Volume inválido")
+    if mudo is not None and not isinstance(mudo, bool):
+        raise Erro(400, "Volume inválido")
+    if not volume.mudar(id_, nivel, mudo):
+        raise Erro(404, "Esse programa não está mais com som aberto")
+    return {"ok": True}
 
 
 # --- imagens -----------------------------------------------------------------
@@ -470,6 +549,8 @@ class Rotas(BaseHTTPRequestHandler):
                 return gravar_icone(id_, corpo["png"])
             case ("DELETE", "atalhos", id_, "icone"):
                 return restaurar_icone(id_)
+            case ("PUT", "atalhos", id_, "nome"):
+                return renomear(id_, corpo["nome"])
             case ("POST", "atalhos", id_, "programa"):
                 return trocar_programa(id_)
             case ("DELETE", "atalhos", id_):
@@ -478,6 +559,20 @@ class Rotas(BaseHTTPRequestHandler):
                 return restaurar(id_)
             case ("GET", "recursos"):
                 return {**leitor.ler(), "pcie": leitor.pcie()} if "pcie" in query else leitor.ler()
+            case ("POST", "digitacao"):
+                return comecar_digitacao(corpo)
+            case ("GET", "digitacao", id_):
+                return exigir_edicao(id_).ler(int(query.get("versao", -1)))
+            case ("PUT", "digitacao", id_):
+                exigir_edicao(id_).selecionar(*_posicoes(corpo))
+                return {"ok": True}
+            case ("DELETE", "digitacao", id_):
+                exigir_edicao(id_).encerrar("fora")
+                return {"ok": True}
+            case ("GET", "volume"):
+                return ler_volume()
+            case ("PUT", "volume", id_):
+                return mudar_volume(id_, corpo)
             case ("POST", "midia", acao) if acao in shell.TECLAS_MIDIA:
                 shell.tecla_midia(acao)
                 return {"ok": True}

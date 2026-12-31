@@ -3,6 +3,7 @@ import http.client
 import json
 import os
 import shutil
+import struct
 import tempfile
 import threading
 import unittest
@@ -10,6 +11,8 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import quote
 
+import digitacao
+import sensores
 import shell_windows as shell
 import wallpaper_api as api
 
@@ -21,7 +24,7 @@ class TesteApi(unittest.TestCase):
         dados = self.pasta / ".api"
         for nome, valor in {"PASTA": self.pasta, "DADOS": dados, "ICONES": dados / "icones",
                             "REMOVIDOS": dados / "removidos", "IMAGENS": dados / "imagens",
-                            "ICONES_ESCOLHIDOS": dados / "icones-escolhidos"}.items():
+                            "ICONES_ESCOLHIDOS": dados / "icones-escolhidos", "NOMES": dados / "nomes.json"}.items():
             troca = mock.patch.object(api, nome, valor)
             troca.start()
             self.addCleanup(troca.stop)
@@ -184,6 +187,85 @@ class TesteApi(unittest.TestCase):
         api.gravar_layout("vertical", {})
         api.limpar_imagens()
         self.assertEqual([i.exists() for i in (usada, velha, nova)], [True, False, True])
+
+    def test_nome_do_atalho(self):
+        api.cadastrar(self.notepad)
+        antes = self.pedir("GET", "/atalhos")[1]
+        self.assertEqual(self.pedir("PUT", "/atalhos/notepad/nome", {"nome": "  Minhas  anotações "})[0], 200)
+        depois = self.pedir("GET", f"/atalhos?versao={antes['versao']}")[1]["atalhos"][0]
+        self.assertEqual((depois["id"], depois["nome"], depois["original"]), ("notepad", "Minhas anotações", "notepad"))
+        self.assertEqual(self.pedir("PUT", "/atalhos/notepad/nome", {"nome": ""})[0], 200)
+        self.assertEqual(self.pedir("GET", "/atalhos")[1]["versao"], antes["versao"])
+        self.assertEqual(self.pedir("PUT", "/atalhos/notepad/nome", {"nome": 1})[0], 400)
+        self.assertEqual(self.pedir("PUT", "/atalhos/outro/nome", {"nome": "x"})[0], 404)
+
+    def digitar(self, corpo, teclas=()):
+        """Abre uma edição sem tomar o foco de verdade e manda teclas direto para o campo."""
+        self.foco = True
+        for nome, troca in {"focar": lambda _: None, "com_foco": lambda _: self.foco}.items():
+            p = mock.patch.object(digitacao, nome, troca)
+            p.start()
+            self.addCleanup(p.stop)
+        codigo, r = self.pedir("POST", "/digitacao", {"limite": 60, "inicio": 0, "fim": 0, **corpo})
+        self.assertEqual(codigo, 200)
+        for mensagem, tecla in teclas:
+            digitacao.user32.PostMessageW(digitacao.atual.janela, mensagem, tecla, 1)
+        return r
+
+    def ate(self, r, condicao):
+        for _ in range(20):
+            if condicao(r):
+                return r
+            r = self.pedir("GET", f"/digitacao/{r['id']}?versao={r['versao']}")[1]
+        self.fail(r)
+
+    def test_digitacao(self):
+        CHAR, KEY = digitacao.WM_CHAR, digitacao.WM_KEYDOWN
+        r = self.digitar({"texto": "Olá 😀 mundo", "inicio": 0, "fim": 3}, [(CHAR, ord("É"))])
+        r = self.ate(r, lambda r: r["texto"].startswith("É"))
+        self.assertEqual((r["texto"], r["inicio"], r["fim"]), ("É 😀 mundo", 1, 1))
+        self.pedir("PUT", f"/digitacao/{r['id']}", {"inicio": 4, "fim": 10})  # o emoji vale 2 posições
+        r = self.ate(r, lambda r: r["fim"] == 10)
+        digitacao.user32.PostMessageW(digitacao.atual.janela, KEY, 13, 1)
+        r = self.ate(r, lambda r: r["estado"] != "digitando")
+        self.assertEqual((r["estado"], r["texto"]), ("enter", "É 😀 mundo"))
+
+    def test_digitacao_varias_linhas_e_foco(self):
+        CHAR = digitacao.WM_CHAR
+        r = self.digitar({"texto": "um\ndois", "varias_linhas": True, "inicio": 7, "fim": 7}, [(CHAR, 13), (CHAR, ord("x"))])
+        r = self.ate(r, lambda r: r["texto"].endswith("x"))
+        self.assertEqual((r["texto"], r["inicio"]), ("um\ndois\nx", 9))
+        self.foco = False
+        r = self.ate(r, lambda r: r["estado"] != "digitando")
+        self.assertEqual((r["estado"], r["texto"]), ("fora", "um\ndois\nx"))
+        self.assertEqual(self.pedir("GET", "/digitacao/outra")[0], 404)
+
+    def test_temperatura_da_cpu(self):
+        def leitura(tipo, nome, valor):
+            return struct.pack("<III128s128s16sdddd", tipo, 0, 0, nome, nome, b"C", valor, 0, 0, 0)
+        leituras = [leitura(1, b"Core 0", 70), leitura(1, b"CPU Package", 61.6), leitura(2, b"CPU Package", 1.2)]
+        dados = struct.pack("<4sIIqIIIIII", b"SiWH", 2, 1, 0, 0, 0, 0, 44, len(leituras[0]), 3) + b"".join(leituras)
+        with mock.patch.object(sensores, "_memoria", lambda nome: dados if nome == sensores.HWINFO else None):
+            self.assertEqual(sensores.cpu(), 62)
+        core = bytearray(2690)
+        struct.pack_into("<I", core, 1024, 100)
+        struct.pack_into("<II", core, 1536, 2, 1)
+        struct.pack_into("<2f", core, 1544, 50, 42)
+        core[2685] = 1
+        with mock.patch.object(sensores, "_memoria", lambda nome: bytes(core) if nome == sensores.CORE_TEMP else None), \
+                mock.patch.object(sensores, "_gadget", lambda: None):
+            self.assertEqual(sensores.cpu(), 58)
+
+    def test_volume(self):
+        codigo, som = self.pedir("GET", "/volume")
+        self.assertEqual(codigo, 200)
+        self.assertTrue(all(0 <= a["volume"] <= 100 and "caminho" not in a for a in som["apps"]))
+        with mock.patch.object(api.volume, "mudar", return_value=True) as mudar:
+            self.assertEqual(self.pedir("PUT", "/volume/geral", {"volume": 40})[0], 200)
+            mudar.assert_called_once_with("geral", 40, None)
+            for ruim in ({"volume": 101}, {"volume": "1"}, {"volume": True}, {"mudo": 1}):
+                self.assertEqual(self.pedir("PUT", "/volume/geral", ruim)[0], 400)
+        self.assertEqual(self.pedir("PUT", "/volume/naoexiste", {"mudo": True})[0], 404)
 
     def test_layout(self):
         self.assertEqual(self.pedir("GET", "/layout/vertical")[1], {"layout": None})

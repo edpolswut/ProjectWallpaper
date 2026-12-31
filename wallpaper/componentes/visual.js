@@ -1,7 +1,7 @@
 /* Espectro espelhado no eixo: canal esquerdo para cima, direito para baixo. O plano claro começa no eixo e gira junto. */
 componente('visual', {
     cores: { plano: 'Fundo do visualizador', barras_inicio: 'Barras: início', barras_fim: 'Barras: fim' },
-    nome: 'Visualizador', icone: 'barras', classe: 'com-rotulo',
+    nome: 'Visualizador', icone: 'barras', classe: 'com-rotulo', eixo: true,
     padrao: { plano: true },
     css: `
 :root { --barras_inicio: #f6fafa; --barras_fim: #5d7a84; }

@@ -96,6 +96,31 @@ function abrirEditor(id) {
     corpo.append(amostra, acoes);
     if (app.quebrado) corpo.append(criar('p', '', 'O programa deste atalho não está mais no computador.'));
     abrirFolha(app.nome, [corpo]);
+    editarNome($('h2', painel), app);
+}
+
+/* O próprio título vira o campo: clicar escreve, Enter ou clicar fora salva, Esc cancela. */
+function editarNome(titulo, app) {
+    const lapis = criar('span', 'lapis'), caixa = criar('div', 'nome-editavel');
+    const dica = criar('small', '', `Enter salva, Esc cancela. Vazio volta para “${app.original || app.nome}”.`);
+    lapis.innerHTML = svg('editar');
+    titulo.replaceWith(caixa);
+    titulo.dataset.vazio = app.original || app.nome;
+    caixa.append(titulo, lapis, dica);
+    let nome = app.nome;
+    caixa.addEventListener('click', () => {
+        if (titulo.classList.contains('escrevendo')) return;
+        escrever(titulo, { texto: nome, limite: 60, async aoFim(novo, como) {
+            novo = novo.trim().replace(/\s+/g, ' ');
+            if (como === 'esc' || novo === nome) { titulo.textContent = nome; return; }
+            const antes = nome;
+            titulo.textContent = nome = novo || app.original;
+            try {
+                await pedir('PUT', `/atalhos/${encodeURIComponent(app.id)}/nome`, { nome: novo });
+                await sincronizar();
+            } catch (e) { titulo.textContent = nome = antes; avisar(explicar(e)); }
+        } });
+    });
 }
 
 /* Imagem de qualquer tamanho -> PNG quadrado pequeno, centralizado e sem distorcer. */
@@ -206,6 +231,46 @@ function colocarNaDoca(ids) {
     mudar(() => { (docas.find(d => d.id === selecionado) || docas[0]).apps.push(...ids); });
 }
 
+/* ---------- Ordem de preenchimento ----------
+   d.ordem diz por qual canto a doca começa e se ela completa primeiro as linhas ou as colunas. */
+
+const ORDENS = ['linhas', 'colunas'].flatMap(eixo => ['cima', 'baixo'].flatMap(y => ['esquerda', 'direita'].map(x => `${eixo}-${y}-${x}`)));
+
+function lugarNaGrade(i, total, cols, ordem) {
+    const linhas = Math.ceil(total / cols), porColuna = ordem.startsWith('colunas');
+    const c = porColuna ? Math.floor(i / linhas) : i % cols, l = porColuna ? i % linhas : Math.floor(i / cols);
+    return { coluna: ordem.endsWith('direita') ? cols - c : c + 1, linha: ordem.includes('baixo') ? linhas - l : l + 1 };
+}
+
+function arrumarGrade(el, pecas, cols, ordem) {
+    pecas.forEach((peca, i) => {
+        const { coluna, linha } = lugarNaGrade(i, pecas.length, cols, ordem);
+        peca.style.gridArea = `${linha} / ${coluna}`;
+    });
+}
+
+function nomeDaOrdem(ordem) {
+    const x = ordem.endsWith('direita') ? 'para a esquerda' : 'para a direita', y = ordem.includes('baixo') ? 'para cima' : 'para baixo';
+    const [a, b] = ordem.startsWith('colunas') ? [y, x] : [x, y];
+    return `${a[0].toUpperCase()}${a.slice(1)}, depois ${b}`;
+}
+
+function abrirOrdem(id, alterar) {
+    const lista = criar('div', 'lista ordens');
+    for (const ordem of ORDENS) {
+        const b = criar('button', 'escolha'), amostra = criar('div', 'amostra-ordem');
+        b.dataset.ordem = ordem;
+        amostra.append(...Array.from({ length: 7 }, (_, i) => criar('i', '', i + 1)));
+        arrumarGrade(amostra, [...amostra.children], 3, ordem);
+        b.append(amostra, criar('span', '', nomeDaOrdem(ordem)));
+        b.addEventListener('click', () => { if (dadosDe(id)) alterar(x => { x.ordem = ordem; }); pintar(); });
+        lista.append(b);
+    }
+    const pintar = () => $$('button', lista).forEach(b => b.classList.toggle('ligada', b.dataset.ordem === dadosDe(id)?.ordem));
+    pintar();
+    abrirFolha('Ordem dos ícones', [lista], undefined, elementoDe(id));
+}
+
 /* Na tela que mostra todos os atalhos, os que não estão em nenhuma doca vão para a primeira. */
 function acolherSoltos() {
     if (!TELA.mostraTodos) return;
@@ -217,9 +282,14 @@ function acolherSoltos() {
 componente('doca', {
     cores: { blocos: 'Blocos dos atalhos' },
     nome: 'Doca de atalhos', icone: 'app', varios: true,
-    padrao: { cols: 4, apps: [] },
+    padrao: { cols: 4, apps: [], ordem: 'linhas-cima-esquerda' },
     css: `
 .doca { display: grid; gap: .875em; z-index: 3; }
+.ordens { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 172px; height: auto; margin-top: 16px; }
+.amostra-ordem { display: grid; grid-template: repeat(3, 24px) / repeat(3, 24px); gap: 4px; margin-bottom: 8px; }
+.amostra-ordem i { display: grid; place-items: center; border-radius: 6px; font-style: normal; font-size: 13px; font-weight: 700;
+    background: color-mix(in srgb, var(--detalhes) 22%, transparent); color: var(--texto); }
+.amostra-ordem i:first-child { background: var(--destaque); color: var(--fundo); }
 .editando .doca { min-width: 4.75em; min-height: 4.75em; background: color-mix(in srgb, var(--texto) 3%, transparent); }
 .editando .doca::before { content: 'Arraste a doca'; }
 .app {
@@ -249,7 +319,17 @@ componente('doca', {
 .editando .app { cursor: grab; }
 .editando .app:hover .tirar { display: inline-flex; }
 .mudar { right: auto; left: -8px; }
-.editor { display: flex; flex-wrap: wrap; align-items: center; gap: 28px; margin-top: 24px; font-size: 24px; }
+.nome-editavel { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; margin-left: -12px; padding: 6px 12px; border-radius: 12px; cursor: text; }
+.nome-editavel:hover, .nome-editavel:has(.escrevendo) { background: color-mix(in srgb, var(--texto) 8%, transparent); }
+.nome-editavel:has(.escrevendo) { box-shadow: inset 0 0 0 2px var(--destaque); }
+.nome-editavel h2 { position: relative; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.nome-editavel h2.escrevendo { flex: 1; text-overflow: clip; }
+.nome-editavel .lapis { display: grid; color: var(--secundario); }
+.nome-editavel .lapis svg { width: 20px; height: 20px; }
+.nome-editavel:has(.escrevendo) .lapis { display: none; }
+.nome-editavel small { position: absolute; top: calc(100% + 4px); left: 12px; font-size: 14px; color: var(--secundario); visibility: hidden; }
+.nome-editavel:has(.escrevendo) small { visibility: visible; }
+.editor { display: flex; flex-wrap: wrap; align-items: center; gap: 28px; margin-top: 40px; font-size: 24px; }
 .editor .app { cursor: default; }
 .editor .app > img { filter: none; }
 .editor .acoes { display: grid; justify-items: start; gap: 8px; font-size: 16px; }
@@ -263,16 +343,22 @@ componente('doca', {
                 $$('[data-peca]', el).forEach(x => x.remove());
                 el.style.gridTemplateColumns = `repeat(${d.cols}, 4.75em)`;
                 el.prepend(...d.apps.filter(id => porId.has(id)).map(id => desenharApp(porId.get(id))));
+                arrumarGrade(el, $$('[data-peca]', el), d.cols, d.ordem);
             },
         };
     },
-    ferramentas: (d, alterar) => ferramentasDeColunas(d, 20, alterar),
+    ferramentas: (d, alterar) => [
+        ...ferramentasDeColunas(d, 20, alterar),
+        botao('ordem', 'Ordem', () => alternarPainel('Ordem dos ícones', () => abrirOrdem(d.id, alterar)), 'largo'),
+    ],
+    canto: d => [d.ordem.endsWith('direita') ? 1 : -1, d.ordem.includes('baixo') ? 1 : -1],
+    arrumar: (el, d) => arrumarGrade(el, $$('[data-peca]', el), d.cols, d.ordem),
     podeTirar: () => !TELA.mostraTodos || doTipo('doca').length > 1,
     aoTirar(d) { if (TELA.mostraTodos) doTipo('doca')[0].apps.push(...d.apps); },
     aoVoltarAoPadrao(antigo) {
         const apps = antigo.componentes.filter(d => d.tipo === 'doca').flatMap(d => d.apps), [doca] = doTipo('doca');
         if (doca) doca.apps = apps;
-        else if (apps.length) layout.componentes.push({ id: 'doca-1', tipo: 'doca', x: TELA.margem, y: TELA.altura * .75, s: 1, r: 0, cols: 5, apps });
+        else if (apps.length) layout.componentes.push({ id: 'doca-1', tipo: 'doca', x: TELA.margem, y: TELA.altura * .75, s: 1, r: 0, ...clonar(TIPOS.doca.padrao), cols: 5, apps });
     },
     soltarPecas(d, naTela) {
         const visiveis = new Set(cache.atalhos.map(a => a.id));

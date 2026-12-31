@@ -35,8 +35,9 @@ Abra http://localhost:8123/ProjectWallpaper.html.
 ## Usar
 
 - **Atalho:** adiciona programas.
-- **Organizar:** move, redimensiona, gira e oculta os componentes da tela. O lápis em cada atalho troca o ícone ou o programa.
-- **Componente** (dentro de Organizar): adiciona imagens, docas de atalhos, medidores do PC (em linha, redondos ou em pé) e o que estiver oculto.
+- **Organizar:** move, redimensiona, gira e oculta os componentes da tela. O lápis em cada atalho troca o nome, o ícone ou o programa. Clicar de novo no mesmo ponto pega o que está atrás, e **Alinhar** acompanha a linha do visualizador. Nas docas, **Ordem** escolhe por onde os ícones começam.
+- **Componente** (dentro de Organizar): adiciona imagens, docas de atalhos, medidores do PC (em linha, redondos ou em pé), o controle de volume por programa, blocos de notas e o que estiver oculto.
+- **Temperatura da CPU:** o Windows não informa. Deixe o HWiNFO aberto com *Shared Memory Support* ligado, ou o Core Temp.
 - **Ajustes:** cores e sensibilidade do som, separadas para cada monitor. Com dois monitores do mesmo formato, escolha um número de layout para cada um.
 - Cidade do clima e alerta dos medidores ficam nas propriedades do wallpaper, no Wallpaper Engine.
 
